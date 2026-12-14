@@ -7,7 +7,7 @@ import { auditar, db, dependencias } from '@/lib/datos';
 import { fecha } from '@/lib/formato';
 import { type LinkCarga, referente, refToken, tokenValido, vaDirectoADGII, vigente } from '@/lib/links';
 import { enviarPorLink } from '../../acciones';
-import { acreditarse, ingresarEnLink, salirDelLink } from './acciones';
+import { acreditarse, consultarEfectivoLink, ingresarEnLink, salirDelLink } from './acciones';
 
 export const dynamic = 'force-dynamic';
 
@@ -78,6 +78,7 @@ export default async function CargaPorLink({ params }: { params: Promise<{ token
           destino={l.destino}
           grados={Object.keys(JERARQUIAS)}
           acreditar={acreditarse.bind(null, token)}
+          consultar={consultarEfectivoLink.bind(null, token)}
           ingresar={ingresarEnLink.bind(null, token)}
         />
       </>
@@ -131,6 +132,9 @@ export default async function CargaPorLink({ params }: { params: Promise<{ token
         accion={enviarPorLink.bind(null, token)}
         textoEnvio={directo ? 'Enviar a D.G.I.I.' : `Enviar a ${l.escuela} para su aval`}
         permitirBorrador={false}
+        gruposPermitidos={l.publico ? destinatariosDe(l.publico) : undefined}
+        destinoEnvio={directo ? 'la D.G.I.I.' : l.escuela}
+        solicitante={`${s.grado} ${s.apellido} (${s.legajo}) · ${s.mia}`}
       />
     </>
   );

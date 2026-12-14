@@ -4,12 +4,17 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { normalizar } from '@/lib/acreditacion';
 import { JERARQUIAS } from '@/lib/catalogos';
-import { auditar, buscarEfectivo, db } from '@/lib/datos';
+import { auditar, db } from '@/lib/datos';
 import { legajoAEmail, limpiarDoc, mensajeError } from '@/lib/formato';
 import { type LinkCarga, MAX_USUARIOS_LINK, refToken, tokenValido, vigente } from '@/lib/links';
 import { supabaseServidor } from '@/lib/supabase/server';
 
 export type ResAcceso = { ok: boolean; error?: string; aviso?: string };
+/** Resultado de revisar legajo + DNI contra «personal»: sirve para autocompletar, nunca para bloquear el alta */
+export type ResConsulta = {
+  ok: boolean; error?: string; encontrado?: boolean; conUsuario?: boolean;
+  grado?: string; apellido?: string; nombre?: string; email?: string; whatsapp?: string;
+};
 
 const VENTANA_MIN = 15;
 const MAX_FALLOS = 8;
@@ -44,11 +49,42 @@ async function dependenciaDe(l: LinkCarga) {
   return data && data.activa ? data : null;
 }
 
+const soloDigitos = (v: string) => /^\d{6,9}$/.test(v);
+
 /**
- * «Soy nuevo / Acreditarme»: valida legajo + DNI contra la base de personal, crea el usuario
- * vinculado a la Unidad Especial (o Escuela) del link y lo asocia a ese link.
- * Las cuentas creadas por link quedan con rol «Unidad» (solo cargan propuestas de su dependencia);
- * la D.G.I.I. puede cambiar el rol desde Configuración → Usuarios.
+ * Paso previo de «Soy nuevo»: si legajo + DNI ya están en «personal» devuelve los datos para autocompletar.
+ * Si no están, no es un error: la persona completa sus datos y el alta los registra.
+ * Solo se frena cuando el legajo existe con otro DNI (se cuenta como intento fallido del link).
+ */
+export async function consultarEfectivoLink(token: string, legajoIngresado: string, dniIngresado: string): Promise<ResConsulta> {
+  const l = await linkAbierto(token);
+  if (!l) return { ok: false, error: SIN_LINK };
+  if (await demasiadosFallos(l)) return { ok: false, error: BLOQUEO };
+  const legajo = limpiarDoc(legajoIngresado), dni = limpiarDoc(dniIngresado);
+  if (!legajo) return { ok: false, error: 'Escribí tu legajo.' };
+  if (!soloDigitos(dni)) return { ok: false, error: 'El DNI son solo números, sin puntos (entre 6 y 9 cifras).' };
+
+  const admin = db();
+  const { data: ya } = await admin.from('perfiles').select('id').eq('legajo', legajo).maybeSingle();
+  if (ya) return { ok: true, conUsuario: true };
+  const { data: reg } = await admin.from('personal').select('*').eq('legajo', legajo).maybeSingle();
+  if (!reg) return { ok: true, encontrado: false };
+  if (limpiarDoc(reg.dni) !== dni) {
+    await fallo(l, `legajo ${legajo}`, 'el DNI no coincide con el legajo registrado en personal');
+    return { ok: false, error: 'El DNI no coincide con el que figura para ese legajo. Revisá los números.' };
+  }
+  return {
+    ok: true, encontrado: true,
+    grado: reg.jerarquia ?? '', apellido: reg.apellido ?? '', nombre: reg.nombre ?? '',
+    email: reg.email ?? '', whatsapp: reg.celular ?? '',
+  };
+}
+
+/**
+ * «Soy nuevo / Acreditarme»: alta autogestionada. Si el legajo + DNI ya están en «personal» se usan esos datos;
+ * si no, la persona queda registrada en «personal» (vinculada a la dependencia del link) y en «perfiles».
+ * Rol según el link: Escuela/Instituto → «escuela»; Unidad Especial → «unidad». Todo queda en auditoría.
+ * Solo se exige: link vigente, datos completos y que el legajo no tenga ya un usuario.
  */
 export async function acreditarse(token: string, d: Record<string, string>): Promise<ResAcceso> {
   const l = await linkAbierto(token);
@@ -64,6 +100,7 @@ export async function acreditarse(token: string, d: Record<string, string>): Pro
   const clave = String(d.clave ?? '');
 
   if (!legajo || !dni) return { ok: false, error: 'Completá el legajo y el DNI.' };
+  if (!soloDigitos(dni)) return { ok: false, error: 'El DNI son solo números, sin puntos (entre 6 y 9 cifras).' };
   if (!Object.keys(JERARQUIAS).includes(grado)) return { ok: false, error: 'Elegí tu jerarquía de la lista.' };
   if (apellido.length < 2 || nombre.length < 2) return { ok: false, error: 'Completá apellido y nombre.' };
   if (whatsapp.length < 8) return { ok: false, error: 'Ingresá un WhatsApp válido (con característica, sin 0 ni 15).' };
@@ -73,15 +110,17 @@ export async function acreditarse(token: string, d: Record<string, string>): Pro
   const dep = await dependenciaDe(l);
   if (!dep) return { ok: false, error: 'Este link no está vinculado a una dependencia activa. Pedí uno nuevo.' };
 
-  const p = await buscarEfectivo(legajo, dni);
-  if (!p) {
-    await fallo(l, `legajo ${legajo}`, 'legajo y DNI no coinciden con el personal en actividad');
-    return { ok: false, error: 'Legajo y DNI no coinciden con un efectivo en actividad. Revisá los datos o consultá en tu dependencia.' };
-  }
-
   const admin = db();
-  const { data: ya } = await admin.from('perfiles').select('id').eq('legajo', p.legajo).maybeSingle();
+  const { data: ya } = await admin.from('perfiles').select('id').eq('legajo', legajo).maybeSingle();
   if (ya) return { ok: false, error: 'Ese legajo ya tiene usuario. Elegí «Ya tengo usuario» e ingresá con tu contraseña.' };
+
+  // «personal» ya no es requisito: si el legajo existe, el DNI debe coincidir; si no existe, se da de alta más abajo
+  const { data: reg } = await admin.from('personal').select('*').eq('legajo', legajo).maybeSingle();
+  if (reg && limpiarDoc(reg.dni) !== dni) {
+    await fallo(l, `legajo ${legajo}`, 'el DNI no coincide con el legajo registrado en personal');
+    return { ok: false, error: 'El DNI no coincide con el que figura para ese legajo. Revisá los números.' };
+  }
+  const p = { legajo, dependencia: (reg?.dependencia as string | null | undefined) ?? null };
 
   const { count: usados } = await admin.from('perfiles').select('id', { count: 'exact', head: true }).eq('invitacion_token', l.token);
   if ((usados ?? 0) >= MAX_USUARIOS_LINK) {
@@ -95,8 +134,9 @@ export async function acreditarse(token: string, d: Record<string, string>): Pro
     const existe = /already|registered|exists/i.test(e1?.message ?? '');
     return { ok: false, error: existe ? 'Ese legajo ya tiene un acceso creado. Pedí a la D.G.I.I. que lo habilite.' : mensajeError(e1) };
   }
+  const rol = dep.tipo === 'escuela' ? 'escuela' : 'unidad';
   const { error: e2 } = await admin.from('perfiles').insert({
-    id: nuevo.user.id, legajo: p.legajo, grado, apellido, nombre, rol: 'unidad', dependencia_id: dep.id,
+    id: nuevo.user.id, legajo: p.legajo, grado, apellido, nombre, rol, dependencia_id: dep.id,
     email, whatsapp, invitacion_token: l.token,
   });
   if (e2) {
@@ -104,12 +144,35 @@ export async function acreditarse(token: string, d: Record<string, string>): Pro
     return { ok: false, error: mensajeError(e2) };
   }
 
+  // Alta en «personal» (vinculada a la dependencia del link) cuando el legajo todavía no estaba
+  if (!reg) {
+    const { error: e4 } = await admin.from('personal').insert({
+      legajo, dni, apellido, nombre, jerarquia: grado, dependencia: dep.nombre, email, celular: whatsapp, activo: true,
+    });
+    if (e4) {
+      await admin.auth.admin.deleteUser(nuevo.user.id); // borra también el perfil (on delete cascade)
+      return { ok: false, error: mensajeError(e4) };
+    }
+  } else if (!reg.email || !reg.celular) {
+    // Datos que ya estaban se respetan; solo se completan los contactos que faltaban
+    await admin.from('personal').update({ email: reg.email || email, celular: reg.celular || whatsapp, actualizado: new Date().toISOString() }).eq('legajo', legajo);
+  }
+
   // Si el personal figura en otra dependencia se acredita igual, pero queda marcado para que lo revise quien emitió el link
   const coincide = !p.dependencia || normalizar(p.dependencia) === normalizar(dep.nombre);
-  await auditar(`legajo ${p.legajo}`, 'link de carga · acreditación', `${grado} ${apellido} → ${dep.nombre}${coincide ? '' : ' (figura en otra dependencia)'}`, {
-    entidad: 'usuario', entidad_id: p.legajo,
-    datos: { link: refToken(l.token), dependencia: dep.nombre, rol: 'unidad', dependencia_en_personal: p.dependencia ?? null, coincide },
-  });
+  const altaNueva = !reg;
+  await auditar(
+    `legajo ${p.legajo}`,
+    altaNueva ? 'link de carga · alta autogestionada' : 'link de carga · acreditación',
+    `${grado} ${apellido} → ${dep.nombre} (rol ${rol})${altaNueva ? ' · alta en personal por link' : ''}${coincide ? '' : ' · figura en otra dependencia'}${reg && reg.activo === false ? ' · figuraba inactivo en personal' : ''}`,
+    {
+      entidad: 'usuario', entidad_id: p.legajo,
+      datos: {
+        link: refToken(l.token), dependencia: dep.nombre, rol, autogestionada: true, alta_personal: altaNueva,
+        dependencia_en_personal: p.dependencia ?? null, coincide, personal_activo: reg ? reg.activo !== false : true,
+      },
+    },
+  );
 
   const sb = await supabaseServidor();
   const { error: e3 } = await sb.auth.signInWithPassword({ email: correo, password: clave });

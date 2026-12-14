@@ -48,9 +48,11 @@ Mismo stack que Expedientes: **Next.js 15 en Vercel + Supabase** (Auth con legaj
 - Trazabilidad por link: emisora, público, cursos cargados y su estado, usuarios acreditados, aperturas y envíos del mensaje (vista `v_links_carga`).
 
 **Acreditación en el link (`/carga/[token]`):**
-- *Soy nuevo / Acreditarme*: legajo, DNI, jerarquía, apellido y nombre, WhatsApp, email y contraseña. Se valida legajo + DNI contra la base de personal en actividad, se crea el usuario vinculado a la Escuela o Unidad del link y queda asociado a ese link.
+- *Soy nuevo / Acreditarme* (3 pasos cortos): legajo + DNI, jerarquía + apellido + nombre, WhatsApp + email + contraseña. **No hace falta estar cargado antes en «personal»**: si legajo + DNI ya existen se autocompletan los datos; si no existen, la persona queda dada de alta en «personal» (vinculada a la dependencia del link) y en «perfiles», y la auditoría registra `link de carga · alta autogestionada`. Solo se exige link vigente y que el legajo no tenga ya usuario; si el legajo existe en «personal» con otro DNI se frena (y cuenta como intento fallido).
 - *Ya tengo usuario*: ingreso con legajo y contraseña; solo carga quien pertenece a la dependencia del link.
-- Las cuentas creadas por link quedan con rol **Unidad** (solo cargan propuestas de su dependencia); la D.G.I.I. puede cambiar el rol en Configuración → Usuarios. Máximo de 5 usuarios acreditados por link y bloqueo temporal tras varios intentos fallidos.
+- El rol de la cuenta depende del link: Escuela/Instituto → **Escuela**; Unidad Especial → **Unidad**. La D.G.I.I. puede cambiarlo en Configuración → Usuarios. Máximo de 5 usuarios acreditados por link y bloqueo temporal tras varios intentos fallidos.
+
+**Carga guiada del curso (`FormCurso`):** 8 pantallas cortas (curso, organización, destinatarios, fechas y horas, horario y lugar, docentes, contenidos, complementos) con barra «Paso X de 8», tarjetas de elección rápida, ayuda y ejemplo por campo, y «Siguiente» bloqueado hasta completar lo mínimo. Alertas en vivo (carga diaria sobre el máximo, menos de 15 hs, tema parecido o instructor superpuesto). El avance se guarda solo en el navegador (localStorage, nunca contraseñas ni DNI) y se ofrece recuperarlo. La pantalla final es una **ficha oficial** con comprobante descargable (HTML imprimible) y botón de WhatsApp; el día de cursada se guarda dentro del campo horario (`08:00 a 12:00 · Lun, Mar`).
 
 ## Validaciones de la ficha
 - Datos obligatorios por paso.
@@ -69,7 +71,8 @@ Mismo stack que Expedientes: **Next.js 15 en Vercel + Supabase** (Auth con legaj
 supabase/INSTALAR_TODO.sql   esquema completo (= migrations/0001)
 web/app/(publico)/           cartelera, calendario, curso, mis-cursos, carga por link
 web/app/gestion/             bandeja, propuestas, curso, plan, personal, config
-web/components/FormCurso.tsx asistente de 6 pasos
+web/components/FormCurso.tsx asistente guiado de 8 pasos + ficha final
+web/components/AccesoLink.tsx acreditación guiada en 3 pasos
 web/lib/                     catálogos, validaciones, mensajes, PDF, datos
 ```
 
