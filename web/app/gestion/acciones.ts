@@ -3,7 +3,7 @@
 import { randomBytes } from 'crypto';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { CAMPOS_CURSO, cicloActual, type Curso, DGII, EDITABLES, ESTADOS_CURSO, NOTA_APROBACION, OCUPAN_CUPO } from '@/lib/catalogos';
+import { CAMPOS_CURSO, cicloActual, type Curso, DGII, EDITABLES, emisoraPorSigla, ESTADOS_CURSO, NOTA_APROBACION, OCUPAN_CUPO, PUBLICOS } from '@/lib/catalogos';
 import { agregarHistorial, auditar, curso, db, puedeGestionar, sesion } from '@/lib/datos';
 import { hoyISO, mensajeError, sumarDias } from '@/lib/formato';
 import { type LinkCarga, mensajeLinkCarga, refToken, tokenValido } from '@/lib/links';
@@ -34,7 +34,9 @@ export async function guardarCurso(id: string | null, datos: Curso, enviar: bool
     if (!actual) return { ok: false, error: 'El curso no existe.' };
     const propio = [actual.propone, actual.escuela].includes(s.mia);
     if (!s.esGestion && !(propio && EDITABLES.includes(actual.estado))) return { ok: false, error: 'No puede modificar este curso en su estado actual.' };
-    const estado = s.esGestion && !EDITABLES.includes(actual.estado) ? actual.estado : enviar ? 'ENVIADO' : actual.estado === 'RECIBIDO' ? 'RECIBIDO' : 'BORRADOR';
+    // Una Unidad que cargó por el link de una escuela vuelve a elevar a esa escuela (aval previo), no directo a D.G.I.I.
+    const viaEscuela = !!(actual as any).invitacion_token && actual.escuela !== DGII && actual.escuela !== actual.propone && !s.esGestion && s.mia === actual.propone;
+    const estado = s.esGestion && !EDITABLES.includes(actual.estado) ? actual.estado : enviar ? (viaEscuela ? 'RECIBIDO' : 'ENVIADO') : actual.estado === 'RECIBIDO' ? 'RECIBIDO' : 'BORRADOR';
     const { error } = await db().from('cursos').update({ ...fila, propone: actual.propone, escuela: actual.escuela, estado, actualizado_at: new Date().toISOString() }).eq('id', id);
     if (error) return { ok: false, error: mensajeError(error) };
     await agregarHistorial(id, quien(s), enviar ? `Enviado (${ESTADOS_CURSO[estado].texto})` : 'Ficha actualizada');
@@ -110,38 +112,43 @@ async function linkPropio(s: Awaited<ReturnType<typeof sesion>>, token: string) 
 }
 
 /**
- * D.G.I.I. genera links para Escuelas, Institutos y Unidades Especiales (o un organismo externo).
- * Una escuela puede generar links solo para unidades u organismos cuyos cursos revisa ella.
+ * Circuito jerárquico de emisión:
+ *  - D.G.I.I. genera links únicamente para Escuelas e Institutos.
+ *  - Las Unidades Especiales reciben su link de una escuela emisora (E.S.P., E.Sy.A., C.I.T.T.U., Pollitos Azules),
+ *    que fija el público (Oficiales / Suboficiales / Ambos) y avala lo que carguen antes de elevarlo a D.G.I.I.
  */
 export async function crearLinkCarga(form: FormData) {
   const s = await sesion();
-  if (!(s.esGestion || s.rol === 'escuela')) return volver(RUTA_LINKS, 'Solo la D.G.I.I. y las escuelas generan links de carga.', false);
+  const emisora = s.rol === 'escuela' ? emisoraPorSigla(s.dependencia?.sigla) : null;
+  if (!s.esGestion && !emisora) {
+    return volver(RUTA_LINKS, 'Solo la D.G.I.I. y las escuelas emisoras (E.S.P., E.Sy.A., C.I.T.T.U. y Pollitos Azules) generan links de carga.', false);
+  }
   const anio = Number(hoyISO().slice(0, 4));
   const ciclo = Number(t(form, 'ciclo')) || cicloActual();
   const ruta = rutaCiclo(ciclo);
   if (!Number.isInteger(ciclo) || ciclo < anio || ciclo > anio + 2) return volver(ruta, `El ciclo debe estar entre ${anio} y ${anio + 2}.`, false);
 
-  // Destino: una dependencia cargada en Configuración o un organismo escrito a mano
-  let destino = '', tipo = 'externo', depId: number | null = null, dep: any = null;
-  const otro = t(form, 'otro');
-  if (otro) destino = otro.slice(0, 200);
-  else if (t(form, 'destino')) {
-    const { data } = await db().from('dependencias').select('*').eq('id', Number(t(form, 'destino'))).eq('activa', true).maybeSingle();
-    if (data) { dep = data; destino = data.nombre; tipo = data.tipo; depId = data.id; }
-  }
-  if (!destino) return volver(ruta, 'Indicá para qué Escuela, Instituto o Unidad Especial es el link.', false);
-  if (tipo === 'dgii') return volver(ruta, 'La D.G.I.I. no necesita link: carga desde «Nueva propuesta».', false);
-  if (!s.esGestion && tipo === 'escuela') return volver(ruta, 'Solo la D.G.I.I. genera links para Escuelas e Institutos.', false);
+  // Destino: siempre una dependencia del catálogo (no se aceptan nombres escritos a mano)
+  const { data: dep } = await db().from('dependencias').select('*').eq('id', Number(t(form, 'destino')) || 0).eq('activa', true).maybeSingle();
+  if (!dep) return volver(ruta, s.esGestion ? 'Elegí la Escuela o Instituto que recibe el link.' : 'Elegí la Unidad Especial que recibe el link.', false);
+  const destino: string = dep.nombre;
+  const tipo: string = dep.tipo;
 
-  // Quién revisa lo cargado: la escuela carga directo a D.G.I.I.; una unidad pasa por la escuela elegida o por D.G.I.I.
-  let escuela = s.mia;
+  let escuela: string, escuela_emisora: string, publico: string | null = null;
   if (s.esGestion) {
-    if (tipo === 'escuela') escuela = destino;
-    else {
-      const pedido = t(form, 'revisa') || DGII;
-      const { data: rv } = await db().from('dependencias').select('nombre').eq('nombre', pedido).in('tipo', ['dgii', 'escuela']).maybeSingle();
-      escuela = rv?.nombre ?? DGII;
+    // D.G.I.I. -> Escuela / Instituto: sus cursos llegan directo a D.G.I.I.
+    if (tipo !== 'escuela') {
+      return volver(ruta, 'La D.G.I.I. genera links solo para Escuelas e Institutos. Las Unidades Especiales reciben su link de la escuela que corresponda (E.S.P., E.Sy.A., C.I.T.T.U. o Pollitos Azules).', false);
     }
+    escuela = destino;
+    escuela_emisora = DGII;
+  } else {
+    // Escuela emisora -> Unidad Especial: la escuela avala antes de elevar a D.G.I.I.
+    if (tipo !== 'unidad') return volver(ruta, 'Las escuelas generan links solo para Unidades Especiales.', false);
+    escuela = s.mia;
+    escuela_emisora = s.mia;
+    publico = emisora!.publico ?? t(form, 'publico');
+    if (!(PUBLICOS as string[]).includes(publico)) return volver(ruta, 'Indicá si la capacitación es para Oficiales, Suboficiales o Ambos.', false);
   }
 
   const hoy = hoyISO();
@@ -153,23 +160,23 @@ export async function crearLinkCarga(form: FormData) {
   if (referente_nombre.length < 3) return volver(ruta, 'Indicá el encargado o referente que va a cargar los cursos.', false);
 
   const { count: previos } = await db().from('invitaciones').select('token', { count: 'exact', head: true })
-    .eq('ciclo', ciclo).eq('destino', destino).eq('estado', 'ACTIVO').gte('vence', hoy);
+    .eq('ciclo', ciclo).eq('destino', destino).eq('escuela_emisora', escuela_emisora).eq('estado', 'ACTIVO').gte('vence', hoy);
 
   const token = randomBytes(18).toString('base64url');
   const fila = {
-    token, ciclo, destino, tipo_destino: tipo, dependencia_id: depId, escuela, vence, estado: 'ACTIVO',
+    token, ciclo, destino, tipo_destino: tipo, dependencia_id: dep.id, escuela, escuela_emisora, publico, vence, estado: 'ACTIVO',
     referente_grado: t(form, 'referente_grado').slice(0, 80) || null,
     referente_nombre,
     referente_cargo: t(form, 'referente_cargo').slice(0, 120) || null,
-    whatsapp: t(form, 'whatsapp') || dep?.whatsapp || null,
-    email: t(form, 'email') || dep?.email || null,
+    whatsapp: t(form, 'whatsapp') || dep.whatsapp || null,
+    email: t(form, 'email') || dep.email || null,
     creado_por: quien(s),
   };
   const { error } = await db().from('invitaciones').insert(fila);
   if (error) return volver(ruta, mensajeError(error), false);
   await auditar(quien(s), 'link de carga · alta', `${destino} → ${escuela} · ciclo ${ciclo} · vence ${vence}`, {
     entidad: 'link_carga', entidad_id: refToken(token),
-    datos: { ciclo, destino, tipo, escuela, vence, referente: referente_nombre, cargo: fila.referente_cargo },
+    datos: { ciclo, destino, tipo, escuela, emisora: escuela_emisora, publico, vence, referente: referente_nombre, cargo: fila.referente_cargo },
   });
   revalidatePath('/gestion/propuestas');
   const aviso = previos ? `&error=${encodeURIComponent(`Atención: ${destino} ya tenía ${previos} link(s) activo(s) para ${ciclo}. Cerrá los que no correspondan.`)}` : '';

@@ -10,7 +10,7 @@ Mismo stack que Expedientes: **Next.js 15 en Vercel + Supabase** (Auth con legaj
 | `/calendario` | Público | Calendario mensual automático: días de cursada y último día de inscripción |
 | `/curso/[id]` | Público | Detalle, inscripción a voluntarios con legajo + DNI, texto de difusión para WhatsApp |
 | `/mis-cursos` | Público | Cada efectivo consulta sus inscripciones con legajo + DNI |
-| `/carga/[token]` | Público con link | Unidad Especial u organismo externo carga sus cursos (un formulario por curso) |
+| `/carga/[token]` | Link + acreditación | La Escuela, Instituto o Unidad Especial se acredita (legajo + DNI) o ingresa con su usuario y carga sus cursos (un formulario por curso) |
 | `/gestion` | Usuarios | Bandeja D.G.I.I. (aprobar, observar, rechazar, publicar) o inicio de la escuela |
 | `/gestion/nueva` · `/gestion/propuestas` | Escuelas, unidades, D.G.I.I. | Ficha única por pasos con validaciones; recibidos de unidades; links de carga |
 | `/gestion/curso/[id]` | Escuela del curso, D.G.I.I. | Ficha, decisión, inscriptos y cupo, designación (promoción / dependencia / búsqueda), notas, notificaciones, acta PDF |
@@ -21,7 +21,7 @@ Mismo stack que Expedientes: **Next.js 15 en Vercel + Supabase** (Auth con legaj
 ## Puesta en marcha
 1. **GitHub:** crear el repo `CAPACITACIONES_DGII` y subir esta carpeta (o pedirle a Claude que la suba).
 2. **Supabase:** proyecto nuevo → *SQL Editor* → pegar y ejecutar `supabase/INSTALAR_TODO.sql` (se puede correr dos veces sin romper nada).
-   En un proyecto que ya estaba instalado, correr solo `supabase/migrations/0003_links_carga_2027.sql` (Links de Carga 2027).
+   En un proyecto que ya estaba instalado, correr solo `supabase/migrations/0003_links_carga_2027.sql` y `0004_circuito_jerarquico_links.sql` (Links de Carga 2027 y circuito jerárquico).
 3. **Vercel:** *Add New Project* → el repo → **Root Directory: `web`** → *Environment Variables* (ver `web/.env.example`):
    - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` (Supabase → Project Settings → API)
    - `NEXT_PUBLIC_DOMINIO_LOGIN=capacitaciones.policia.tuc`
@@ -39,11 +39,18 @@ Mismo stack que Expedientes: **Next.js 15 en Vercel + Supabase** (Auth con legaj
 - *Obligatorio*: la escuela o D.G.I.I. designa por promoción, por dependencia o por búsqueda; la dependencia también puede designar a su personal.
 - *Resultado*: nota de 1 a 10, aprueba con 6; menos de 6 o ausente es aplazo (recuperatorio).
 
-**Links de Carga (Plan Anual · Etapa 1):** en *Propuestas → Links de carga* la D.G.I.I. genera un link único por Escuela, Instituto o Unidad Especial con ciclo (2027), fecha límite y encargado/referente, y copia el mensaje listo para WhatsApp (enlace, instrucciones y fecha límite).
-- Escuelas e Institutos cargan directo a D.G.I.I.; las Unidades pasan por la escuela elegida (estado *Recibido*) o directo a D.G.I.I.
+**Links de Carga (Plan Anual · Etapa 1):** en *Propuestas → Links de carga* se genera un link único con ciclo (2027), fecha límite y encargado/referente, y se copia el mensaje listo para WhatsApp (enlace, instrucciones y fecha límite). La emisión es jerárquica:
+- **D.G.I.I. → Escuelas e Institutos** (solo ellos). Lo que cargan llega directo a D.G.I.I.
+- **Escuela emisora → Unidades Especiales.** Las Unidades no reciben links de la D.G.I.I. Emiten: **E.S.P.** (siempre para Oficiales), **E.Sy.A.** (siempre para Suboficiales y Agentes), **C.I.T.T.U.** y **Pollitos Azules** (eligen Oficiales, Suboficiales o Ambos). Se reconocen por sigla (`lib/catalogos.ts → ESCUELAS_EMISORAS`).
+- Lo que carga una Unidad queda en **Recibido por la escuela** en la bandeja de la escuela emisora, que lo **avala y eleva a D.G.I.I.**, lo corrige o lo devuelve con una observación. Si la Unidad lo corrige, vuelve a su escuela, no salta a D.G.I.I.
+- El público del link limita los destinatarios del curso (Oficiales / Suboficiales y Agentes / sin límite).
 - El link se cierra solo al vencer; se puede cerrar a mano (con motivo), prorrogar o reabrir.
-- Trazabilidad por link: cursos cargados y su estado, aperturas, última carga y envíos del mensaje (vista `v_links_carga`).
-- Una escuela puede generar links solo para unidades u organismos cuyos cursos revisa.
+- Trazabilidad por link: emisora, público, cursos cargados y su estado, usuarios acreditados, aperturas y envíos del mensaje (vista `v_links_carga`).
+
+**Acreditación en el link (`/carga/[token]`):**
+- *Soy nuevo / Acreditarme*: legajo, DNI, jerarquía, apellido y nombre, WhatsApp, email y contraseña. Se valida legajo + DNI contra la base de personal en actividad, se crea el usuario vinculado a la Escuela o Unidad del link y queda asociado a ese link.
+- *Ya tengo usuario*: ingreso con legajo y contraseña; solo carga quien pertenece a la dependencia del link.
+- Las cuentas creadas por link quedan con rol **Unidad** (solo cargan propuestas de su dependencia); la D.G.I.I. puede cambiar el rol en Configuración → Usuarios. Máximo de 5 usuarios acreditados por link y bloqueo temporal tras varios intentos fallidos.
 
 ## Validaciones de la ficha
 - Datos obligatorios por paso.

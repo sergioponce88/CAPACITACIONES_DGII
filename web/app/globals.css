@@ -147,7 +147,11 @@ textarea { min-height: 90px; resize: vertical; }
   padding: 8px 14px; border-radius: 999px; border: 1px solid var(--borde);
   color: var(--tenue); white-space: nowrap; font-size: .9rem;
 }
-.pestanas a.activa { background: var(--acento); border-color: var(--acento); color: var(--sobre-acento); font-weight: 600; }
+.pestanas button {
+  padding: 8px 14px; border-radius: 999px; border: 1px solid var(--borde); background: none; font: inherit;
+  color: var(--tenue); white-space: nowrap; font-size: .9rem; cursor: pointer;
+}
+.pestanas a.activa, .pestanas button.activa { background: var(--acento); border-color: var(--acento); color: var(--sobre-acento); font-weight: 600; }
 .pestanas a span { opacity: .75; margin-left: 4px; }
 
 /* Tabla y tarjetas */

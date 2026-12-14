@@ -4,8 +4,8 @@ import { EnvioLink } from '@/components/EnvioLink';
 import { EstadoCurso } from '@/components/Etiqueta';
 import { Mensajes } from '@/components/Mensajes';
 import { TarjetaCurso } from '@/components/TarjetaCurso';
-import { cicloActual, type Curso, DGII, EDITABLES } from '@/lib/catalogos';
-import { db, type Dependencia, dependencias, type Sesion, sesion } from '@/lib/datos';
+import { cicloActual, type Curso, DGII, EDITABLES, emisoraPorSigla, PUBLICOS } from '@/lib/catalogos';
+import { db, dependencias, type Sesion, sesion } from '@/lib/datos';
 import { fecha, fechaHora, hoyISO, sumarDias, urlBase } from '@/lib/formato';
 import { estadoLink, type LinkCarga, mensajeLinkCarga, referente, TIPOS_DESTINO, urlLink } from '@/lib/links';
 import { linkMail, linkWhatsapp } from '@/lib/notif';
@@ -23,7 +23,10 @@ export default async function Propuestas({ searchParams }: { searchParams: Promi
   const todos = (data ?? []) as (Curso & { id: string; estado: string; actualizado_at: string })[];
   const mias = todos.filter((c) => c.propone === s.mia || (s.esGestion && c.propone === s.mia));
   const recibidos = todos.filter((c) => c.estado === 'RECIBIDO' && (c.escuela === s.mia || s.esGestion));
-  const generaLinks = s.esGestion || s.rol === 'escuela';
+  // D.G.I.I. emite a Escuelas e Institutos; solo las escuelas emisoras emiten a Unidades Especiales
+  const emisora = s.rol === 'escuela' ? emisoraPorSigla(s.dependencia?.sigla) : null;
+  const generaLinks = s.esGestion || !!emisora;
+  const revisa = s.esGestion || s.rol === 'escuela';
 
   return (
     <>
@@ -34,7 +37,7 @@ export default async function Propuestas({ searchParams }: { searchParams: Promi
       <Mensajes ok={q.ok} error={q.error} />
       <div className="pestanas">
         <Link href="?ver=mias" className={ver === 'mias' ? 'activa' : ''}>Mis propuestas ({mias.length})</Link>
-        {generaLinks && <Link href="?ver=recibidos" className={ver === 'recibidos' ? 'activa' : ''}>Recibidos de unidades ({recibidos.length})</Link>}
+        {revisa && <Link href="?ver=recibidos" className={ver === 'recibidos' ? 'activa' : ''}>Recibidos de unidades ({recibidos.length})</Link>}
         {generaLinks && <Link href="?ver=links" className={ver === 'links' ? 'activa' : ''}>🔗 Links de carga {cicloActual()}</Link>}
       </div>
 
@@ -54,48 +57,47 @@ export default async function Propuestas({ searchParams }: { searchParams: Promi
         </>
       )}
 
-      {ver === 'recibidos' && (
+      {ver === 'recibidos' && revisa && (
         <>
-          <p className="tenue">Cursos cargados por Unidades Especiales u organismos con un link de tu escuela. Revisalos y envialos a D.G.I.I. o devolvelos con observaciones.</p>
+          <p className="tenue">Cursos cargados por Unidades Especiales con un link de tu escuela. Dan su aval aquí antes de elevarse a D.G.I.I.: avalalos y elevalos, corregilos vos o devolvelos con una observación.</p>
           {!recibidos.length && <div className="panel vacio">No hay propuestas recibidas pendientes.</div>}
           {recibidos.map((c) => (
-            <TarjetaCurso key={c.id} c={c} etiqueta={<EstadoCurso estado={c.estado} />} extra={<>Propone: {c.propone}</>}>
+            <TarjetaCurso key={c.id} c={c} etiqueta={<EstadoCurso estado={c.estado} />} extra={<>Propone: {c.propone}{s.esGestion ? <> · Revisa: {c.escuela}</> : null}</>}>
               <Link href={`/gestion/curso/${c.id}`} className="btn chico" style={{ flex: 'none' }}>Ver ficha</Link>
               <Link href={`/gestion/curso/${c.id}/editar`} className="btn chico" style={{ flex: 'none' }}>✏️ Corregir</Link>
               <form action={cambiarEstado} style={{ flex: 'none' }}>
                 <input type="hidden" name="id" value={c.id} /><input type="hidden" name="estado" value="ENVIADO" />
                 <input type="hidden" name="volver" value="/gestion/propuestas?ver=recibidos" />
-                <button className="btn chico primario">📤 Enviar a D.G.I.I.</button>
+                <button className="btn chico primario">✅ Avalar y elevar a D.G.I.I.</button>
+              </form>
+              <form action={cambiarEstado} className="fila" style={{ flex: 'none', flexWrap: 'nowrap' }}>
+                <input type="hidden" name="id" value={c.id} /><input type="hidden" name="estado" value="OBSERVADO" />
+                <input type="hidden" name="volver" value="/gestion/propuestas?ver=recibidos" />
+                <input name="comentario" placeholder="Observación para la unidad" required style={{ minWidth: 0 }} />
+                <button className="btn chico" style={{ flex: 'none' }}>↩️ Devolver</button>
               </form>
             </TarjetaCurso>
           ))}
         </>
       )}
 
-      {ver === 'links' && generaLinks && <Links s={s} q={q} />}
+      {ver === 'links' && generaLinks && <Links s={s} q={q} emisora={emisora} />}
     </>
   );
 }
 
 const ESTADOS_FILTRO = [['todos', 'Todos'], ['activo', 'Activos'], ['vencido', 'Vencidos'], ['cerrado', 'Cerrados']] as const;
 
-async function Links({ s, q }: { s: Sesion; q: Q }) {
+async function Links({ s, q, emisora }: { s: Sesion; q: Q; emisora: ReturnType<typeof emisoraPorSigla> }) {
   const ciclo = Number(q.ciclo) || cicloActual();
   const filtro = ESTADOS_FILTRO.some(([k]) => k === q.estado) ? q.estado! : 'todos';
   const hoy = hoyISO();
 
-  // D.G.I.I. genera para Escuelas, Institutos y Unidades; una escuela, solo para unidades y organismos
-  const destinos = await dependencias(s.esGestion ? ['escuela', 'unidad', 'dependencia', 'externo'] : ['unidad', 'dependencia', 'externo']);
-  const revisores = s.esGestion ? await dependencias(['dgii', 'escuela']) : [];
-  const grupos: [string, Dependencia[]][] = [
-    ['Escuelas e Institutos', destinos.filter((d) => d.tipo === 'escuela')],
-    ['Unidades Especiales', destinos.filter((d) => d.tipo === 'unidad')],
-    ['Dependencias', destinos.filter((d) => d.tipo === 'dependencia')],
-    ['Organismos externos', destinos.filter((d) => d.tipo === 'externo')],
-  ];
+  // D.G.I.I. emite solo a Escuelas e Institutos; una escuela emisora, solo a Unidades Especiales
+  const destinos = await dependencias([s.esGestion ? 'escuela' : 'unidad']);
 
   let consulta = db().from('v_links_carga').select('*').eq('ciclo', ciclo).order('creado_at', { ascending: false });
-  if (!s.esGestion) consulta = consulta.eq('escuela', s.mia);
+  if (!s.esGestion) consulta = consulta.eq('escuela_emisora', s.mia);
   const { data, error } = await consulta;
   const todos = (data ?? []) as LinkCarga[];
   const lista = todos.filter((l) => filtro === 'todos' || estadoLink(l).clave === filtro);
@@ -119,7 +121,7 @@ async function Links({ s, q }: { s: Sesion; q: Q }) {
   if (error) {
     return (
       <div className="panel vacio">
-        Falta actualizar la base de datos para los Links de Carga {ciclo}: corré <b>supabase/migrations/0003_links_carga_2027.sql</b> en Supabase → SQL Editor.
+        Falta actualizar la base de datos para los Links de Carga {ciclo}: corré <b>0003_links_carga_2027.sql</b> y <b>0004_circuito_jerarquico_links.sql</b> (carpeta supabase/migrations) en Supabase → SQL Editor.
         <p className="tenue">{error.message}</p>
       </div>
     );
@@ -128,8 +130,9 @@ async function Links({ s, q }: { s: Sesion; q: Q }) {
   return (
     <>
       <p className="tenue">
-        Cada Escuela, Instituto o Unidad Especial recibe un link único para cargar sus cursos del ciclo {ciclo} sin usuario.
-        Las Escuelas e Institutos cargan directo a D.G.I.I.; las Unidades pasan por la escuela que elijas (o por D.G.I.I.).
+        {s.esGestion
+          ? <>La D.G.I.I. genera links <b>solo para Escuelas e Institutos</b>; sus cursos del ciclo {ciclo} llegan directo a D.G.I.I. Las Unidades Especiales reciben su link de la escuela que corresponda (E.S.P., E.Sy.A., C.I.T.T.U. o Pollitos Azules), que avala sus propuestas antes de elevarlas.</>
+          : <>Generá links para las <b>Unidades Especiales</b> del ciclo {ciclo}. Lo que carguen llega a <b>Recibidos</b> de {s.mia} para tu aval, y recién después se eleva a la D.G.I.I.</>}
       </p>
 
       <div className="fila" style={{ alignItems: 'center' }}>
@@ -165,24 +168,25 @@ async function Links({ s, q }: { s: Sesion; q: Q }) {
       <form action={crearLinkCarga} className="panel">
         <div className="sub-titulo">Generar link de carga</div>
         <div className="fila">
-          <div className="campo"><label>Escuela, Instituto o Unidad *</label>
-            <select name="destino" defaultValue="">
+          <div className="campo"><label>{s.esGestion ? 'Escuela o Instituto *' : 'Unidad Especial *'}</label>
+            <select name="destino" defaultValue="" required>
               <option value="">Elegí…</option>
-              {grupos.filter(([, ds]) => ds.length).map(([g, ds]) => (
-                <optgroup key={g} label={g}>{ds.map((d) => <option key={d.id} value={d.id}>{d.sigla ? `${d.sigla} · ${d.nombre}` : d.nombre}</option>)}</optgroup>
-              ))}
-            </select></div>
-          <div className="campo"><label>…o escribí otro organismo</label><input name="otro" placeholder="Ej.: Policía de Salta" maxLength={200} /></div>
+              {destinos.map((d) => <option key={d.id} value={d.id}>{d.sigla && d.sigla !== d.nombre ? `${d.sigla} · ${d.nombre}` : d.nombre}</option>)}
+            </select>
+            {!destinos.length && <small className="tenue">No hay {s.esGestion ? 'escuelas' : 'unidades'} cargadas: agregalas en Configuración → Dependencias.</small>}</div>
+          {emisora && (
+            <div className="campo"><label>Capacitación para *</label>
+              {emisora.publico
+                ? <input value={emisora.publico === 'Oficiales' ? 'Oficiales' : 'Suboficiales y Agentes'} readOnly disabled />
+                : (
+                  <select name="publico" defaultValue="" required>
+                    <option value="">Elegí…</option>
+                    {PUBLICOS.map((p) => <option key={p} value={p}>{p === 'Ambos' ? 'Ambos (Oficiales y Suboficiales)' : p}</option>)}
+                  </select>
+                )}
+              <small className="tenue">{emisora.publico ? `${s.mia} emite siempre para ${emisora.publico === 'Oficiales' ? 'Oficiales' : 'Suboficiales y Agentes'}.` : 'Define a quiénes puede dirigir cursos la Unidad con este link.'}</small></div>
+          )}
         </div>
-        {s.esGestion && (
-          <div className="fila">
-            <div className="campo"><label>¿Quién revisa lo que cargue una Unidad u organismo?</label>
-              <select name="revisa" defaultValue={DGII}>
-                {revisores.map((d) => <option key={d.id} value={d.nombre}>{d.tipo === 'dgii' ? 'D.G.I.I. (directo)' : d.sigla || d.nombre}</option>)}
-              </select>
-              <small className="tenue">Si el link es para una Escuela o Instituto, sus cursos llegan directo a D.G.I.I.</small></div>
-          </div>
-        )}
         <div className="fila">
           <div className="campo" style={{ maxWidth: 120 }}><label>Ciclo *</label><input name="ciclo" type="number" defaultValue={ciclo} min={Number(hoy.slice(0, 4))} max={Number(hoy.slice(0, 4)) + 2} /></div>
           <div className="campo" style={{ maxWidth: 190 }}><label>Fecha límite de carga *</label><input name="vence" type="date" defaultValue={sumarDias(hoy, 30)} min={hoy} max={sumarDias(hoy, 365)} required /></div>
@@ -216,7 +220,9 @@ async function Links({ s, q }: { s: Sesion; q: Q }) {
                   <tr key={l.token}>
                     <td>
                       <b>{l.destino}</b><br />
-                      <span className="tenue">{TIPOS_DESTINO[l.tipo_destino ?? 'externo']} · {l.tipo_destino === 'escuela' || l.escuela === DGII ? '→ D.G.I.I.' : `→ ${l.escuela}`}</span>
+                      <span className="tenue">{TIPOS_DESTINO[l.tipo_destino ?? 'externo']} · {l.tipo_destino === 'escuela' || l.escuela === DGII ? '→ D.G.I.I.' : `→ avala ${l.escuela}`}</span>
+                      <br /><span className="tenue">Emitió: {l.escuela_emisora === DGII ? 'D.G.I.I.' : l.escuela_emisora ?? '—'}</span>
+                      {l.publico && <><br /><span className="etiqueta celeste">{l.publico === 'Suboficiales' ? 'Suboficiales y Agentes' : l.publico}</span></>}
                     </td>
                     <td>
                       {referente(l) || <span className="tenue">—</span>}
@@ -229,7 +235,7 @@ async function Links({ s, q }: { s: Sesion; q: Q }) {
                       {l.estado === 'CERRADO' && l.motivo_cierre && <><br /><span className="tenue">{l.motivo_cierre}</span></>}
                     </td>
                     <td className="tenue">
-                      <b>{n}</b> curso(s) cargado(s)
+                      <b>{n}</b> curso(s) cargado(s) · {l.usuarios_acreditados ?? 0} usuario(s) acreditado(s)
                       {n > 0 && <><br />{l.en_revision ?? 0} en revisión · {l.aprobados ?? 0} aprobados · {l.observados ?? 0} observados · {l.rechazados ?? 0} rechazados</>}
                       <br />{l.accesos ?? 0} apertura(s){l.ultimo_acceso_at ? ` · última ${fechaHora(l.ultimo_acceso_at)}` : ''}
                       {l.ultimo_curso_at && <><br />Última carga: {fechaHora(l.ultimo_curso_at)}</>}

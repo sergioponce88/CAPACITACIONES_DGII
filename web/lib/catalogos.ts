@@ -10,6 +10,33 @@ export const ROLES: Record<Rol, string> = {
 };
 export const TIPOS_DEPENDENCIA = ['dgii', 'escuela', 'unidad', 'dependencia', 'externo'] as const;
 
+/** Público al que va dirigida una capacitación de Unidad Especial */
+export type Publico = 'Oficiales' | 'Suboficiales' | 'Ambos';
+export const PUBLICOS: Publico[] = ['Oficiales', 'Suboficiales', 'Ambos'];
+
+/** Grupos de destinatarios (GRUPOS) que corresponden a cada público; 'Ambos' no restringe */
+export const GRUPOS_POR_PUBLICO: Record<Publico, string[] | null> = {
+  Oficiales: ['Oficiales Superiores', 'Oficiales Jefes', 'Oficiales Subalternos'],
+  Suboficiales: ['Suboficiales', 'Agentes'],
+  Ambos: null,
+};
+
+/**
+ * Escuelas e Institutos habilitados para emitir links a Unidades Especiales y revisar sus propuestas
+ * (aval previo antes de elevarlas a D.G.I.I.). Se reconocen por sigla, que no cambia aunque se edite el nombre.
+ * `publico` fijo: se aplica solo; `null`: quien emite elige Oficiales, Suboficiales o Ambos.
+ */
+export const ESCUELAS_EMISORAS: { sigla: string; nombre: string; publico: Publico | null }[] = [
+  { sigla: 'E.S.P.', nombre: 'Escuela Superior de Policía', publico: 'Oficiales' },
+  { sigla: 'E.Sy.A.', nombre: 'Escuela de Suboficiales y Agentes "Agte. Juan José Vides"', publico: 'Suboficiales' },
+  { sigla: 'C.I.T.T.U.', nombre: 'Centro de Instrucción y Tiro Táctico', publico: null },
+  { sigla: 'Pollitos Azules', nombre: 'Dirección Jardín Materno Infantil "Pollitos Azules"', publico: null },
+];
+export const emisoraPorSigla = (sigla?: string | null) => ESCUELAS_EMISORAS.find((e) => e.sigla === (sigla ?? '').trim()) ?? null;
+
+/** Destinatarios sugeridos al abrir el formulario de un link según su público */
+export const destinatariosDe = (p?: string | null): string[] => GRUPOS_POR_PUBLICO[p as Publico] ?? [];
+
 export const CARACTER = ['Obligatorio', 'Voluntario'] as const;
 export const CARACTER_AYUDA: Record<string, string> = {
   Obligatorio: 'El personal es designado (por promoción de egreso o por su dependencia). No se autoinscribe.',

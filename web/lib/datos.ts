@@ -1,6 +1,7 @@
 import { cache } from 'react';
 import { redirect } from 'next/navigation';
 import { type Curso, type Rol } from './catalogos';
+import { limpiarDoc } from './formato';
 import { supabaseAdmin, supabaseServidor } from './supabase/server';
 
 export type Dependencia = { id: number; nombre: string; sigla: string | null; tipo: string; email: string | null; whatsapp: string | null; jefe: string | null; activa: boolean };
@@ -32,6 +33,29 @@ export const sesion = cache(async function sesion(): Promise<Sesion> {
     rol: p.rol as Rol, dependencia: dep, mia: dep?.nombre ?? '', esGestion: ['admin', 'dgii'].includes(p.rol),
   };
 });
+
+/** Usuario actual si lo hay y está habilitado; a diferencia de sesion(), no redirige (páginas públicas como /carga/[token]). */
+export async function sesionOpcional(): Promise<Sesion | null> {
+  const sb = await supabaseServidor();
+  const { data: { user } } = await sb.auth.getUser();
+  if (!user) return null;
+  const { data: p } = await db().from('perfiles')
+    .select('legajo, grado, apellido, nombre, rol, activo, dependencia:dependencias(*)').eq('id', user.id).maybeSingle();
+  if (!p || !p.activo) return null;
+  const dep = (p as any).dependencia as Dependencia | null;
+  return {
+    id: user.id, legajo: p.legajo, grado: p.grado ?? '', apellido: p.apellido, nombre: p.nombre ?? '',
+    rol: p.rol as Rol, dependencia: dep, mia: dep?.nombre ?? '', esGestion: ['admin', 'dgii'].includes(p.rol),
+  };
+}
+
+/** Efectivo en actividad cuyo legajo y DNI coinciden con la base de personal (o null) */
+export async function buscarEfectivo(legajo: string, dni: string) {
+  const l = limpiarDoc(legajo), d = limpiarDoc(dni);
+  if (!l || !d) return null;
+  const { data } = await db().from('personal').select('*').eq('legajo', l).eq('activo', true).maybeSingle();
+  return data && limpiarDoc(data.dni) === d ? data : null;
+}
 
 /** Cliente con service role: toda lectura/escritura pasa por el servidor, que controla los permisos. */
 export const db = () => supabaseAdmin();

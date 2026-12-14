@@ -1,10 +1,11 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { CAMPOS_CURSO, type Curso } from '@/lib/catalogos';
+import { usuarioDelLink } from '@/lib/acreditacion';
+import { CAMPOS_CURSO, type Curso, GRUPOS_POR_PUBLICO, type Publico } from '@/lib/catalogos';
 import { auditar, db } from '@/lib/datos';
 import { hoyISO, limpiarDoc } from '@/lib/formato';
-import { type LinkCarga, referente, refToken, tokenValido, vaDirectoADGII, vigente } from '@/lib/links';
+import { type LinkCarga, refToken, tokenValido, vaDirectoADGII, vigente } from '@/lib/links';
 import { enviarEmail, linkWhatsapp, mensajes } from '@/lib/notif';
 import { fichaCompleta, puedeInscribirse } from '@/lib/validar';
 
@@ -62,8 +63,13 @@ export async function enviarPorLink(token: string, datos: Curso) {
     await auditar(l ? `link: ${l.destino}` : 'link desconocido', 'link de carga · envío rechazado',
       l ? `${l.destino}: link ${l.estado === 'CERRADO' ? 'cerrado' : 'vencido'}` : 'token inexistente',
       { entidad: 'link_carga', entidad_id: refToken(token) });
-    return { ok: false, error: 'El link no es válido, venció o fue cerrado. Pedí uno nuevo a la D.G.I.I.' };
+    return { ok: false, error: 'El link no es válido, venció o fue cerrado. Pedí uno nuevo a quien te lo envió.' };
   }
+
+  // Solo carga un usuario acreditado de la Escuela, Instituto o Unidad a la que pertenece el link
+  const { s, autorizado } = await usuarioDelLink(l);
+  if (!s) return { ok: false, error: 'Acreditate o ingresá con tu usuario para enviar la propuesta.' };
+  if (!autorizado) return { ok: false, error: `Tu usuario no pertenece a ${l.destino}: no puede cargar con este link.` };
 
   const fila: Record<string, any> = {};
   CAMPOS_CURSO.forEach((k) => { const v = (datos as any)?.[k]; fila[k] = v === '' ? null : v; });
@@ -73,8 +79,16 @@ export async function enviarPorLink(token: string, datos: Curso) {
   const { errores } = fichaCompleta(fila as Curso);
   if (errores.length) return { ok: false, error: errores.join(' ') };
 
+  // El público lo fijó la escuela emisora: la capacitación no puede dirigirse a otros grupos
+  const permitidos = GRUPOS_POR_PUBLICO[l.publico as Publico] ?? null;
+  if (permitidos && (fila.destinatarios ?? []).some((g: string) => !permitidos.includes(g))) {
+    return { ok: false, error: `Este link es para capacitaciones de ${l.publico === 'Oficiales' ? 'Oficiales' : 'Suboficiales y Agentes'}: dejá solo esos destinatarios (${permitidos.join(', ')}).` };
+  }
+
+  // Unidad Especial con link de una escuela -> «Recibido por la escuela» (aval previo); Escuela o Instituto -> directo a D.G.I.I.
   const estado = vaDirectoADGII(l) ? 'ENVIADO' : 'RECIBIDO';
-  const quien = referente(l) ? `${l.destino} (${referente(l)})` : l.destino;
+  const persona = `${s.grado} ${s.apellido} (${s.legajo})`.trim();
+  const quien = `${l.destino} · ${persona}`;
   const { data: nuevo, error } = await db().from('cursos').insert({
     ...fila, estado, invitacion_token: l.token, canal: `link ${token.slice(0, 6)}`, creado_por: `link: ${quien}`,
     historial: [{ fecha: new Date().toISOString(), usuario: quien, accion: `Cargado por link ${l.ciclo} (${estado === 'RECIBIDO' ? `a revisión de ${l.escuela}` : 'a D.G.I.I.'})` }],
