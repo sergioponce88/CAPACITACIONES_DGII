@@ -1,0 +1,323 @@
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { Copiar } from '@/components/Copiar';
+import { Caracter, EstadoCurso, EstadoInsc } from '@/components/Etiqueta';
+import { Mensajes } from '@/components/Mensajes';
+import { EDITABLES, ESTADOS_CURSO, ESTADOS_INSC, grupoDe, NOTA_APROBACION, VIAS } from '@/lib/catalogos';
+import { curso, db, ocupacion, puedeGestionar, sesion } from '@/lib/datos';
+import { fecha, fechaHora } from '@/lib/formato';
+import { emailConfigurado, linkMail, linkWhatsapp, mensajes, PLANTILLAS } from '@/lib/notif';
+import { cruces, fichaCompleta } from '@/lib/validar';
+import { cambiarEstado, cambiarInscripcion, confirmar, designar, guardarNotas, registrarNotificaciones } from '../../acciones';
+
+export const dynamic = 'force-dynamic';
+type Q = { ver?: string; q?: string; modo?: string; dep?: string; tipo?: string; ok?: string; error?: string };
+
+/** Botones de cambio de estado para D.G.I.I. (los que piden motivo usan el comentario) */
+const DGII_ACCIONES: Record<string, { estado: string; texto: string; motivo?: boolean }[]> = {
+  ENVIADO: [{ estado: 'APROBADO', texto: '✅ Aprobar' }, { estado: 'OBSERVADO', texto: '↩️ Observar', motivo: true }, { estado: 'RECHAZADO', texto: '⛔ Rechazar', motivo: true }],
+  APROBADO: [{ estado: 'PUBLICADO', texto: '📢 Publicar en cartelera' }, { estado: 'OBSERVADO', texto: '↩️ Observar', motivo: true }],
+  PUBLICADO: [{ estado: 'EN_CURSO', texto: '▶️ Iniciar cursada' }, { estado: 'SUSPENDIDO', texto: '⏸️ Suspender', motivo: true }],
+  EN_CURSO: [{ estado: 'FINALIZADO', texto: '🏁 Finalizar' }],
+  SUSPENDIDO: [{ estado: 'PUBLICADO', texto: '📢 Volver a publicar' }],
+};
+
+export default async function CursoGestion({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Q> }) {
+  const { id } = await params;
+  const q = await searchParams;
+  const s = await sesion();
+  const c = await curso(id);
+  if (!c) notFound();
+  const gestiona = puedeGestionar(s, c);
+  if (!gestiona && c.propone !== s.mia) return <div className="aviso error">No tiene acceso a este curso.</div>;
+  const conInscripcion = ['APROBADO', 'PUBLICADO', 'EN_CURSO', 'FINALIZADO'].includes(c.estado) && gestiona;
+  const ver = q.ver ?? 'ficha';
+  const oc = (await ocupacion([id]))[id] ?? { ocupados: 0, pendientes: 0, espera: 0 };
+  const editable = s.esGestion || ([c.propone, c.escuela].includes(s.mia) && EDITABLES.includes(c.estado));
+  const pest = [['ficha', 'Ficha'], ...(conInscripcion ? [['inscriptos', `Inscriptos (${oc.ocupados}/${c.cupo})`], ['designar', 'Designar personal'], ['notas', 'Asistencia y notas'], ['notificar', 'Notificar']] : [])];
+
+  return (
+    <>
+      <Link href="/gestion" className="tenue">← Volver</Link>
+      <div className="cabecera" style={{ marginTop: 8 }}>
+        <div>
+          <h1>{c.nombre}{c.edicion ? ` · ${c.edicion}` : ''}</h1>
+          <p><Caracter valor={c.caracter} /> <EstadoCurso estado={c.estado} /> · {c.escuela} · {fecha(c.fecha_inicio)} al {fecha(c.fecha_fin)}</p>
+        </div>
+        <div className="fila" style={{ flex: 'none' }}>
+          <a className="btn chico" href={`/gestion/curso/${id}/pdf`} target="_blank" rel="noreferrer">📄 Ficha PDF</a>
+          {editable && <Link className="btn chico primario" href={`/gestion/curso/${id}/editar`}>✏️ Editar</Link>}
+        </div>
+      </div>
+      <Mensajes ok={q.ok} error={q.error} />
+      {pest.length > 1 && (
+        <div className="pestanas">{pest.map(([k, t]) => <Link key={k} href={`?ver=${k}`} className={ver === k ? 'activa' : ''}>{t}</Link>)}</div>
+      )}
+
+      {ver === 'ficha' && <Ficha c={c} s={s} />}
+      {ver === 'inscriptos' && conInscripcion && <Inscriptos id={id} />}
+      {ver === 'designar' && conInscripcion && <Designar c={c} q={q} />}
+      {ver === 'notas' && conInscripcion && <Notas id={id} />}
+      {ver === 'notificar' && conInscripcion && <Notificar c={c} tipo={q.tipo} />}
+    </>
+  );
+}
+
+async function Ficha({ c, s }: { c: any; s: Awaited<ReturnType<typeof sesion>> }) {
+  const { errores, avisos } = fichaCompleta(c);
+  const { data: otros } = await db().from('cursos').select('id, nombre, escuela, propone, organiza, fecha_inicio, fecha_fin, estado').eq('ciclo', c.ciclo);
+  const todos = [...avisos, ...cruces(c, (otros ?? []) as any[])];
+  const acciones = s.esGestion ? DGII_ACCIONES[c.estado] ?? [] : [];
+  const escuelaRevisa = c.estado === 'RECIBIDO' && c.escuela === s.mia;
+  const filas: [string, any][] = [
+    ['Tipo', c.tipo], ['Área', c.area], ['Modalidad', c.modalidad], ['Propone', c.propone], ['Organiza', c.organiza],
+    ['Destinatarios', c.destinatarios.join(', ')], ['Promociones', c.promociones || '—'], ['Cupo', c.cupo],
+    ['Carga horaria', `${c.horas} hs reloj${c.internado ? ' · internado' : ''}`], ['Horario', c.horario], ['Lugar', c.lugar || '—'],
+    ['Inscripción', c.caracter === 'Voluntario' ? `${fecha(c.inscripcion_desde)} al ${fecha(c.inscripcion_hasta)}` : 'Por designación'],
+  ];
+  return (
+    <div className="grilla g2">
+      <div>
+        <div className="panel">
+          <table className="tabla"><tbody>{filas.map(([k, v]) => <tr key={k}><td className="tenue" style={{ width: 130 }}>{k}</td><td>{v}</td></tr>)}</tbody></table>
+        </div>
+        {[['Objetivo', c.objetivos], ['Contenidos mínimos', c.contenidos], ['Normativa', c.normativa], ['Evaluación', c.evaluacion],
+          ['Requisitos', c.requisitos], ['Certificación', c.certifica]].filter(([, v]) => v).map(([t, v]) => (
+          <div className="panel" key={t}><div className="sub-titulo">{t}</div><p style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{v}</p></div>
+        ))}
+        {!!c.docentes?.length && (
+          <div className="panel"><div className="sub-titulo">Docentes</div>
+            {c.docentes.map((d: any, i: number) => <div key={i}>{d.nombre} <span className="tenue">· {d.titulo || ''} {d.organismo ? `· ${d.organismo}` : ''} {d.contacto ? `· ${d.contacto}` : ''}</span></div>)}
+          </div>
+        )}
+      </div>
+      <div>
+        {(acciones.length > 0 || escuelaRevisa) && (
+          <form action={cambiarEstado} className="panel" style={{ borderColor: 'var(--acento)' }}>
+            <div className="sub-titulo">Decisión</div>
+            <input type="hidden" name="id" value={c.id} />
+            <textarea name="comentario" rows={3} placeholder="Comentario u observación (obligatorio para observar, rechazar o suspender)" />
+            <div className="fila" style={{ marginTop: 10 }}>
+              {acciones.map((a) => (
+                <button key={a.estado} name="estado" value={a.estado} className={`btn chico ${a.motivo ? '' : 'primario'}`}
+                  disabled={['APROBADO', 'PUBLICADO'].includes(a.estado) && errores.length > 0}>{a.texto}</button>
+              ))}
+              {escuelaRevisa && <>
+                <button name="estado" value="ENVIADO" className="btn chico primario">📤 Enviar a D.G.I.I.</button>
+                <button name="estado" value="OBSERVADO" className="btn chico">↩️ Devolver con observaciones</button>
+              </>}
+            </div>
+          </form>
+        )}
+        {errores.length > 0 && <div className="aviso error"><b>Datos incompletos:</b>{errores.map((e) => <div key={e}>• {e}</div>)}</div>}
+        {todos.map((a) => <div key={a} className="aviso" style={{ border: '1px solid var(--ambar)' }}>⚠️ {a}</div>)}
+        {c.observaciones && <div className="aviso" style={{ border: '1px solid var(--ambar)' }}><b>Observación:</b> {c.observaciones}</div>}
+        <div className="panel">
+          <div className="sub-titulo">Historial</div>
+          {[...(c.historial ?? [])].reverse().map((h: any, i: number) => (
+            <div key={i} style={{ marginBottom: 8 }}>
+              <b>{h.accion}</b> <span className="tenue">· {fechaHora(h.fecha)} · {h.usuario}</span>
+              {h.comentario && <div className="tenue">“{h.comentario}”</div>}
+            </div>
+          ))}
+        </div>
+        {['PUBLICADO', 'EN_CURSO'].includes(c.estado) && (
+          <div className="panel"><div className="sub-titulo">Difusión</div>
+            <p className="tenue" style={{ whiteSpace: 'pre-wrap' }}>{mensajes.difusion(c)}</p>
+            <div className="fila"><Copiar texto={mensajes.difusion(c)} />
+              <a className="btn chico" style={{ flex: 'none' }} href={`/curso/${c.id}`} target="_blank" rel="noreferrer">Ver en cartelera</a></div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const inscriptosDe = async (id: string) => {
+  const { data } = await db().from('inscripciones').select('*, personal(*)').eq('curso_id', id).order('creado_at');
+  return ((data ?? []) as any[]).map((i) => ({ ...i, p: i.personal ?? {} }));
+};
+
+async function Inscriptos({ id }: { id: string }) {
+  const lista = await inscriptosDe(id);
+  const pend = lista.filter((i) => ['SOLICITADA', 'AVALADA', 'ESPERA'].includes(i.estado));
+  return (
+    <>
+      <div className="panel">
+        <div className="sub-titulo">Por confirmar ({pend.length})</div>
+        {!pend.length && <p className="tenue">No hay inscripciones pendientes.</p>}
+        {pend.map((i) => (
+          <div key={i.id} className="fila" style={{ borderBottom: '1px solid var(--borde)', padding: '8px 0' }}>
+            <div style={{ flex: 3 }}><EstadoInsc estado={i.estado} /> <b>{i.p.jerarquia} {i.p.apellido}, {i.p.nombre}</b>
+              <span className="tenue"> · leg. {i.legajo} · {i.p.dependencia} · {VIAS[i.via]}</span></div>
+            <form action={confirmar} style={{ flex: 'none' }}><input type="hidden" name="curso" value={id} /><input type="hidden" name="id" value={i.id} />
+              <button className="btn chico primario">Confirmar</button></form>
+            <form action={cambiarInscripcion} className="fila" style={{ flex: 2 }}>
+              <input type="hidden" name="curso" value={id} /><input type="hidden" name="id" value={i.id} /><input type="hidden" name="estado" value="RECHAZADA" />
+              <input name="motivo" placeholder="Motivo del rechazo" /><button className="btn chico" style={{ flex: 'none' }}>Rechazar</button>
+            </form>
+          </div>
+        ))}
+        {pend.some((i) => i.estado === 'SOLICITADA') && <p className="tenue">«Espera aval del jefe»: la escuela puede confirmarla igual si lo decide.</p>}
+      </div>
+      <div className="panel">
+        <div className="fila" style={{ justifyContent: 'space-between' }}>
+          <div className="sub-titulo" style={{ flex: 'none' }}>Listado completo ({lista.length})</div>
+          <a className="btn chico" style={{ flex: 'none' }} href={`/gestion/curso/${id}/csv`}>⬇️ Excel (CSV)</a>
+        </div>
+        <div style={{ overflowX: 'auto' }}>
+          <table className="tabla">
+            <thead><tr><th>Legajo</th><th>Efectivo</th><th>Dependencia</th><th>Vía</th><th>Estado</th><th>Baja</th></tr></thead>
+            <tbody>{lista.map((i) => (
+              <tr key={i.id}>
+                <td>{i.legajo}</td><td>{i.p.jerarquia} {i.p.apellido}, {i.p.nombre}</td><td className="tenue">{i.p.dependencia}</td>
+                <td className="tenue">{VIAS[i.via]}</td><td><EstadoInsc estado={i.estado} />{i.motivo && <div className="tenue">{i.motivo}</div>}</td>
+                <td>{!['BAJA', 'RECHAZADA'].includes(i.estado) && (
+                  <form action={cambiarInscripcion} className="fila" style={{ flexWrap: 'nowrap' }}>
+                    <input type="hidden" name="curso" value={id} /><input type="hidden" name="id" value={i.id} /><input type="hidden" name="estado" value="BAJA" />
+                    <select name="motivo" defaultValue=""><option value="">Motivo…</option><option>Nota médica</option><option>Licencia</option>
+                      <option>Ya realizó el curso</option><option>Razones de servicio</option></select>
+                    <button className="btn chico" style={{ flex: 'none' }}>Dar de baja</button>
+                  </form>)}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      </div>
+    </>
+  );
+}
+
+async function Designar({ c, q }: { c: any; q: Q }) {
+  const modo = q.modo ?? (c.promociones ? 'promocion' : 'buscar');
+  const ya = new Set((await inscriptosDe(c.id)).map((i) => i.legajo));
+  let cand: any[] = [];
+  if (modo === 'promocion') {
+    const promos = String(c.promociones ?? '').match(/\d{4}/g) ?? [];
+    if (promos.length) cand = (await db().from('personal').select('*').eq('activo', true).in('promocion', promos).order('apellido').limit(1000)).data ?? [];
+  } else if (modo === 'dependencia' && q.dep) {
+    cand = (await db().from('personal').select('*').eq('activo', true).eq('dependencia', q.dep).order('apellido').limit(1000)).data ?? [];
+  } else if (modo === 'buscar' && (q.q ?? '').trim().length >= 3) {
+    const t = q.q!.trim().replace(/[%,()]/g, '');
+    cand = (await db().from('personal').select('*').eq('activo', true)
+      .or(`apellido.ilike.%${t}%,nombre.ilike.%${t}%,legajo.eq.${t},dni.eq.${t}`).order('apellido').limit(100)).data ?? [];
+  }
+  const grupos = new Set<string>(c.destinatarios ?? []);
+  cand = cand.filter((p) => !ya.has(p.legajo));
+  const { data: depsP } = modo === 'dependencia' ? await db().from('personal').select('dependencia').eq('activo', true).limit(20000) : { data: [] };
+  const deps = [...new Set((depsP ?? []).map((d: any) => d.dependencia).filter(Boolean))].sort();
+  const oc = (await ocupacion([c.id]))[c.id]?.ocupados ?? 0;
+  return (
+    <div className="panel">
+      <div className="pestanas">
+        <Link href="?ver=designar&modo=promocion" className={modo === 'promocion' ? 'activa' : ''}>Por promoción</Link>
+        <Link href="?ver=designar&modo=dependencia" className={modo === 'dependencia' ? 'activa' : ''}>Por dependencia</Link>
+        <Link href="?ver=designar&modo=buscar" className={modo === 'buscar' ? 'activa' : ''}>Buscar</Link>
+      </div>
+      {modo === 'buscar' && <form className="fila"><input type="hidden" name="ver" value="designar" /><input type="hidden" name="modo" value="buscar" />
+        <input name="q" defaultValue={q.q ?? ''} placeholder="Apellido, legajo o DNI (mínimo 3 caracteres)" /><button className="btn" style={{ flex: 'none' }}>Buscar</button></form>}
+      {modo === 'dependencia' && <form className="fila"><input type="hidden" name="ver" value="designar" /><input type="hidden" name="modo" value="dependencia" />
+        <select name="dep" defaultValue={q.dep ?? ''}><option value="">Elegí la dependencia…</option>{deps.map((d) => <option key={d}>{d}</option>)}</select>
+        <button className="btn" style={{ flex: 'none' }}>Ver personal</button></form>}
+      {modo === 'promocion' && <p className="tenue">{c.promociones ? `Personal de la(s) promoción(es) ${c.promociones}.` : 'Este curso no tiene promociones cargadas.'}</p>}
+      <p className="tenue">Lugares libres: {Math.max(0, c.cupo - oc)}. Los que excedan el cupo quedan en lista de espera.</p>
+      {cand.length > 0 ? (
+        <form action={designar}>
+          <input type="hidden" name="curso" value={c.id} />
+          <table className="tabla"><tbody>
+            {cand.map((p) => {
+              const fuera = grupos.size > 0 && grupoDe(p.jerarquia) && !grupos.has(grupoDe(p.jerarquia)!);
+              return (
+                <tr key={p.legajo}><td style={{ width: 30 }}><input type="checkbox" name="legajo" value={p.legajo} defaultChecked={modo === 'promocion' && !fuera} /></td>
+                  <td>{p.jerarquia} {p.apellido}, {p.nombre} <span className="tenue">· leg. {p.legajo} · {p.dependencia} · prom. {p.promocion || '—'}</span>
+                    {fuera && <span className="etiqueta ambar" style={{ marginLeft: 6 }}>fuera de destinatarios</span>}</td></tr>
+              );
+            })}
+          </tbody></table>
+          <button className="btn primario" style={{ marginTop: 10 }}>Designar seleccionados</button>
+        </form>
+      ) : <p className="tenue">Sin candidatos para agregar.</p>}
+    </div>
+  );
+}
+
+async function Notas({ id }: { id: string }) {
+  const lista = (await inscriptosDe(id)).filter((i) => ['CONFIRMADA', 'APROBADO', 'DESAPROBADO', 'AUSENTE'].includes(i.estado));
+  if (!lista.length) return <div className="panel vacio">No hay cursantes confirmados.</div>;
+  return (
+    <form action={guardarNotas} className="panel">
+      <input type="hidden" name="curso" value={id} />
+      <p className="tenue">Escala de 1 a 10. Aprueba con {NOTA_APROBACION} o más; menos de {NOTA_APROBACION} o ausente es aplazo (recuperatorio).</p>
+      <div style={{ overflowX: 'auto' }}>
+        <table className="tabla">
+          <thead><tr><th>Cursante</th><th>Asistencia %</th><th>Nota</th><th>Ausente</th><th>Estado</th></tr></thead>
+          <tbody>{lista.map((i) => (
+            <tr key={i.id}>
+              <td><input type="hidden" name="insc" value={i.id} />{i.p.jerarquia} {i.p.apellido}, {i.p.nombre}<div className="tenue">leg. {i.legajo}</div></td>
+              <td><input name={`asis_${i.id}`} type="number" min={0} max={100} defaultValue={i.asistencia ?? ''} style={{ width: 90 }} /></td>
+              <td><input name={`nota_${i.id}`} type="number" min={1} max={10} step={0.5} defaultValue={i.nota ?? ''} style={{ width: 80 }} /></td>
+              <td><input name={`aus_${i.id}`} type="checkbox" defaultChecked={i.estado === 'AUSENTE'} /></td>
+              <td><EstadoInsc estado={i.estado} /></td>
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
+      <button className="btn primario" style={{ marginTop: 10 }}>💾 Guardar resultados</button>
+    </form>
+  );
+}
+
+async function Notificar({ c, tipo: t }: { c: any; tipo?: string }) {
+  const tipo = t && PLANTILLAS[t] ? t : 'convocatoria';
+  const lista = (await inscriptosDe(c.id)).filter((i) => PLANTILLAS[tipo].estados.includes(i.estado));
+  const texto = (i: any) => (mensajes as any)[tipo](c, { ...i.p, estado: i.estado, nota: i.nota, motivo: i.motivo }) as string;
+  const confirmados = (await inscriptosDe(c.id)).filter((i) => ['CONFIRMADA', 'AVALADA'].includes(i.estado));
+  const deps = [...new Set(confirmados.map((i) => i.p.dependencia || 'Sin dependencia'))].sort();
+  const { data: hist } = await db().from('notificaciones').select('*').eq('curso_id', c.id).order('fecha', { ascending: false }).limit(100);
+  return (
+    <>
+      <div className="panel">
+        <div className="pestanas">
+          {Object.entries(PLANTILLAS).map(([k, v]) => <Link key={k} href={`?ver=notificar&tipo=${k}`} className={k === tipo ? 'activa' : ''}>{v.texto}</Link>)}
+        </div>
+        <p className="tenue">Destinatarios: personal en estado {PLANTILLAS[tipo].estados.map((e) => ESTADOS_INSC[e].texto.toLowerCase()).join(' o ')} ({lista.length}).</p>
+        {lista[0] && <p className="tenue" style={{ whiteSpace: 'pre-wrap', borderLeft: '3px solid var(--acento)', paddingLeft: 10 }}>{texto(lista[0])}</p>}
+        {lista.length > 0 && (
+          <form action={registrarNotificaciones}>
+            <input type="hidden" name="curso" value={c.id} /><input type="hidden" name="tipo" value={tipo} />
+            <table className="tabla"><tbody>{lista.map((i) => (
+              <tr key={i.id}>
+                <td style={{ width: 30 }}><input type="checkbox" name="insc" value={i.id} defaultChecked /></td>
+                <td>{i.p.jerarquia} {i.p.apellido}, {i.p.nombre}<div className="tenue">{i.p.celular || 'sin celular'} · {i.p.email || 'sin email'}</div></td>
+                <td style={{ whiteSpace: 'nowrap' }}>
+                  {i.p.celular && <a className="btn chico" href={linkWhatsapp(i.p.celular, texto(i))} target="_blank" rel="noreferrer">WhatsApp</a>}{' '}
+                  {i.p.email && <a className="btn chico" href={linkMail(i.p.email, c.nombre, texto(i))}>Email</a>}
+                </td>
+              </tr>
+            ))}</tbody></table>
+            <div className="fila" style={{ marginTop: 10 }}>
+              <button name="canal" value="WhatsApp" className="btn" style={{ flex: 'none' }}>Registrar WhatsApp enviados</button>
+              {emailConfigurado() && <button name="canal" value="Email" className="btn primario" style={{ flex: 'none' }}>✉️ Enviar emails a los marcados</button>}
+            </div>
+            {!emailConfigurado() && <p className="tenue">El email automático no está configurado: usá el botón «Email» de cada uno (abre tu correo).</p>}
+          </form>
+        )}
+      </div>
+      <div className="panel">
+        <div className="sub-titulo">Acta de notificación para firma</div>
+        {!confirmados.length ? <p className="tenue">No hay personal confirmado.</p> : (
+          <div className="fila">
+            <a className="btn chico primario" style={{ flex: 'none' }} href={`/gestion/curso/${c.id}/acta`} target="_blank" rel="noreferrer">📄 Todas en una sola acta</a>
+            {deps.map((d) => <a key={d} className="btn chico" style={{ flex: 'none' }} href={`/gestion/curso/${c.id}/acta?dep=${encodeURIComponent(d)}`} target="_blank" rel="noreferrer">{d}</a>)}
+          </div>
+        )}
+      </div>
+      <div className="panel">
+        <div className="sub-titulo">Historial de avisos</div>
+        {!hist?.length && <p className="tenue">Todavía no hay avisos registrados.</p>}
+        {(hist ?? []).map((h: any) => <div key={h.id} className="tenue">{fechaHora(h.fecha)} · {h.canal} · leg. {h.legajo} · {h.asunto} · {h.estado}</div>)}
+      </div>
+    </>
+  );
+}
+
