@@ -3,9 +3,10 @@
 import { randomBytes } from 'crypto';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { type Curso, EDITABLES, ESTADOS_CURSO, NOTA_APROBACION, OCUPAN_CUPO } from '@/lib/catalogos';
+import { CAMPOS_CURSO, cicloActual, type Curso, DGII, EDITABLES, ESTADOS_CURSO, NOTA_APROBACION, OCUPAN_CUPO } from '@/lib/catalogos';
 import { agregarHistorial, auditar, curso, db, puedeGestionar, sesion } from '@/lib/datos';
-import { mensajeError } from '@/lib/formato';
+import { hoyISO, mensajeError, sumarDias } from '@/lib/formato';
+import { type LinkCarga, mensajeLinkCarga, refToken, tokenValido } from '@/lib/links';
 import { enviarEmail, mensajes } from '@/lib/notif';
 import { fichaCompleta } from '@/lib/validar';
 
@@ -15,9 +16,7 @@ const volver = (ruta: string, msg: string, ok = true): never =>
   redirect(`${ruta}${ruta.includes('?') ? '&' : '?'}${ok ? 'ok' : 'error'}=${encodeURIComponent(msg)}`);
 
 // ── Cursos ────────────────────────────────────────────────────────────
-const CAMPOS: (keyof Curso)[] = ['ciclo', 'caracter', 'propone', 'escuela', 'organiza', 'nombre', 'edicion', 'tipo', 'area', 'modalidad',
-  'destinatarios', 'promociones', 'cupo', 'horas', 'internado', 'fecha_inicio', 'fecha_fin', 'horario', 'lugar', 'inscripcion_desde',
-  'inscripcion_hasta', 'docentes', 'objetivos', 'contenidos', 'normativa', 'evaluacion', 'requisitos', 'certifica', 'difusion'];
+const CAMPOS = CAMPOS_CURSO;
 
 export async function guardarCurso(id: string | null, datos: Curso, enviar: boolean) {
   const s = await sesion();
@@ -96,28 +95,140 @@ export async function borrarCurso(form: FormData) {
 }
 
 // ── Links de carga ────────────────────────────────────────────────────
-export async function crearInvitacion(form: FormData) {
-  const s = await sesion();
-  if (!(s.esGestion || s.rol === 'escuela')) volver('/gestion/propuestas?ver=links', 'Solo escuelas y D.G.I.I. generan links.', false);
-  const destino = t(form, 'otro') || t(form, 'destino');
-  if (!destino) volver('/gestion/propuestas?ver=links', 'Indicá para quién es el link.', false);
-  const token = randomBytes(12).toString('base64url');
-  const vence = new Date(Date.now() + Math.max(1, Number(t(form, 'dias')) || 30) * 86_400_000).toISOString().slice(0, 10);
-  const { error } = await db().from('invitaciones').insert({
-    token, creado_por: quien(s), escuela: s.mia, destino, email: t(form, 'email') || null, whatsapp: t(form, 'whatsapp') || null, vence,
-  });
-  if (error) volver('/gestion/propuestas?ver=links', mensajeError(error), false);
-  await auditar(quien(s), 'link de carga', `${destino} → ${s.mia}`);
-  redirect(`/gestion/propuestas?ver=links&nuevo=${token}`);
+// (Plan Anual de Capacitación: links por Escuela, Instituto o Unidad Especial, con ciclo, vencimiento, referente y trazabilidad)
+const RUTA_LINKS = '/gestion/propuestas?ver=links';
+const rutaCiclo = (ciclo?: number | string | null) => (ciclo ? `${RUTA_LINKS}&ciclo=${ciclo}` : RUTA_LINKS);
+const fechaValida = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
+
+/** Link que el usuario puede administrar: D.G.I.I. todos; una escuela, solo los que revisa ella */
+async function linkPropio(s: Awaited<ReturnType<typeof sesion>>, token: string) {
+  if (!tokenValido(token)) return null;
+  const { data } = await db().from('invitaciones').select('*').eq('token', token).maybeSingle();
+  const l = data as LinkCarga | null;
+  if (!l || (!s.esGestion && l.escuela !== s.mia)) return null;
+  return l;
 }
 
-export async function anularInvitacion(form: FormData) {
+/**
+ * D.G.I.I. genera links para Escuelas, Institutos y Unidades Especiales (o un organismo externo).
+ * Una escuela puede generar links solo para unidades u organismos cuyos cursos revisa ella.
+ */
+export async function crearLinkCarga(form: FormData) {
   const s = await sesion();
-  const { data: inv } = await db().from('invitaciones').select('token, escuela').eq('token', t(form, 'token')).maybeSingle();
-  if (!inv || (!s.esGestion && inv.escuela !== s.mia)) volver('/gestion/propuestas?ver=links', 'No puede anular ese link.', false);
-  await db().from('invitaciones').update({ activo: false }).eq('token', inv!.token);
-  volver('/gestion/propuestas?ver=links', 'Link anulado.');
+  if (!(s.esGestion || s.rol === 'escuela')) return volver(RUTA_LINKS, 'Solo la D.G.I.I. y las escuelas generan links de carga.', false);
+  const anio = Number(hoyISO().slice(0, 4));
+  const ciclo = Number(t(form, 'ciclo')) || cicloActual();
+  const ruta = rutaCiclo(ciclo);
+  if (!Number.isInteger(ciclo) || ciclo < anio || ciclo > anio + 2) return volver(ruta, `El ciclo debe estar entre ${anio} y ${anio + 2}.`, false);
+
+  // Destino: una dependencia cargada en Configuración o un organismo escrito a mano
+  let destino = '', tipo = 'externo', depId: number | null = null, dep: any = null;
+  const otro = t(form, 'otro');
+  if (otro) destino = otro.slice(0, 200);
+  else if (t(form, 'destino')) {
+    const { data } = await db().from('dependencias').select('*').eq('id', Number(t(form, 'destino'))).eq('activa', true).maybeSingle();
+    if (data) { dep = data; destino = data.nombre; tipo = data.tipo; depId = data.id; }
+  }
+  if (!destino) return volver(ruta, 'Indicá para qué Escuela, Instituto o Unidad Especial es el link.', false);
+  if (tipo === 'dgii') return volver(ruta, 'La D.G.I.I. no necesita link: carga desde «Nueva propuesta».', false);
+  if (!s.esGestion && tipo === 'escuela') return volver(ruta, 'Solo la D.G.I.I. genera links para Escuelas e Institutos.', false);
+
+  // Quién revisa lo cargado: la escuela carga directo a D.G.I.I.; una unidad pasa por la escuela elegida o por D.G.I.I.
+  let escuela = s.mia;
+  if (s.esGestion) {
+    if (tipo === 'escuela') escuela = destino;
+    else {
+      const pedido = t(form, 'revisa') || DGII;
+      const { data: rv } = await db().from('dependencias').select('nombre').eq('nombre', pedido).in('tipo', ['dgii', 'escuela']).maybeSingle();
+      escuela = rv?.nombre ?? DGII;
+    }
+  }
+
+  const hoy = hoyISO();
+  const vence = t(form, 'vence');
+  if (!fechaValida(vence) || vence < hoy) return volver(ruta, 'La fecha límite debe ser hoy o una fecha posterior.', false);
+  if (vence > sumarDias(hoy, 365)) return volver(ruta, 'La fecha límite no puede superar un año.', false);
+
+  const referente_nombre = t(form, 'referente_nombre').slice(0, 200);
+  if (referente_nombre.length < 3) return volver(ruta, 'Indicá el encargado o referente que va a cargar los cursos.', false);
+
+  const { count: previos } = await db().from('invitaciones').select('token', { count: 'exact', head: true })
+    .eq('ciclo', ciclo).eq('destino', destino).eq('estado', 'ACTIVO').gte('vence', hoy);
+
+  const token = randomBytes(18).toString('base64url');
+  const fila = {
+    token, ciclo, destino, tipo_destino: tipo, dependencia_id: depId, escuela, vence, estado: 'ACTIVO',
+    referente_grado: t(form, 'referente_grado').slice(0, 80) || null,
+    referente_nombre,
+    referente_cargo: t(form, 'referente_cargo').slice(0, 120) || null,
+    whatsapp: t(form, 'whatsapp') || dep?.whatsapp || null,
+    email: t(form, 'email') || dep?.email || null,
+    creado_por: quien(s),
+  };
+  const { error } = await db().from('invitaciones').insert(fila);
+  if (error) return volver(ruta, mensajeError(error), false);
+  await auditar(quien(s), 'link de carga · alta', `${destino} → ${escuela} · ciclo ${ciclo} · vence ${vence}`, {
+    entidad: 'link_carga', entidad_id: refToken(token),
+    datos: { ciclo, destino, tipo, escuela, vence, referente: referente_nombre, cargo: fila.referente_cargo },
+  });
+  revalidatePath('/gestion/propuestas');
+  const aviso = previos ? `&error=${encodeURIComponent(`Atención: ${destino} ya tenía ${previos} link(s) activo(s) para ${ciclo}. Cerrá los que no correspondan.`)}` : '';
+  redirect(`${ruta}&nuevo=${token}&ok=${encodeURIComponent('Link generado. Copiá el mensaje y envialo por WhatsApp.')}${aviso}`);
 }
+
+export async function cerrarLinkCarga(form: FormData) {
+  const s = await sesion();
+  const l = await linkPropio(s, t(form, 'token'));
+  if (!l) return volver(RUTA_LINKS, 'No puede cerrar ese link.', false);
+  const ruta = rutaCiclo(l.ciclo);
+  if (l.estado === 'CERRADO') return volver(ruta, 'El link ya estaba cerrado.', false);
+  const motivo = t(form, 'motivo').slice(0, 300) || 'Cierre manual';
+  const { error } = await db().from('invitaciones')
+    .update({ estado: 'CERRADO', cerrado_por: quien(s), cerrado_at: new Date().toISOString(), motivo_cierre: motivo, actualizado_at: new Date().toISOString() })
+    .eq('token', l.token);
+  if (error) return volver(ruta, mensajeError(error), false);
+  await auditar(quien(s), 'link de carga · cierre', `${l.destino} · ciclo ${l.ciclo} · ${motivo}`, {
+    entidad: 'link_carga', entidad_id: refToken(l.token), datos: { motivo, cursos: l.usos },
+  });
+  revalidatePath('/gestion/propuestas');
+  volver(ruta, `Link de ${l.destino} cerrado: ya no admite cargas.`);
+}
+
+/** Reabre un link cerrado o vencido con una nueva fecha límite (o prorroga uno activo) */
+export async function reabrirLinkCarga(form: FormData) {
+  const s = await sesion();
+  const l = await linkPropio(s, t(form, 'token'));
+  if (!l) return volver(RUTA_LINKS, 'No puede reabrir ese link.', false);
+  const ruta = rutaCiclo(l.ciclo);
+  const hoy = hoyISO();
+  const vence = t(form, 'vence');
+  if (!fechaValida(vence) || vence < hoy) return volver(ruta, 'La nueva fecha límite debe ser hoy o posterior.', false);
+  if (vence > sumarDias(hoy, 365)) return volver(ruta, 'La fecha límite no puede superar un año.', false);
+  const { error } = await db().from('invitaciones').update({ estado: 'ACTIVO', vence, actualizado_at: new Date().toISOString() }).eq('token', l.token);
+  if (error) return volver(ruta, mensajeError(error), false);
+  await auditar(quien(s), l.estado === 'CERRADO' ? 'link de carga · reapertura' : 'link de carga · prórroga',
+    `${l.destino} · ciclo ${l.ciclo} · vence ${l.vence} → ${vence}`, { entidad: 'link_carga', entidad_id: refToken(l.token), datos: { antes: l.vence, ahora: vence } });
+  revalidatePath('/gestion/propuestas');
+  volver(ruta, `Link de ${l.destino} activo hasta el ${vence.split('-').reverse().join('/')}. Avisá la nueva fecha al referente.`);
+}
+
+/** Deja constancia de que el mensaje del link se copió o se abrió en WhatsApp/email (lo llama el botón) */
+export async function registrarEnvioLink(token: string, canal: string) {
+  const s = await sesion();
+  const l = await linkPropio(s, token);
+  if (!l) return;
+  const medio = ['copia mensaje', 'copia link', 'WhatsApp', 'Email'].includes(canal) ? canal : 'otro';
+  await db().from('notificaciones').insert({
+    curso_id: null, legajo: null, canal: medio, destino: medio === 'Email' ? l.email : l.whatsapp,
+    asunto: `Link de carga ${l.ciclo} · ${l.destino}`, mensaje: mensajeLinkCarga(l),
+    estado: medio.startsWith('copia') ? 'copiado' : 'abierto', usuario: quien(s),
+  });
+  await auditar(quien(s), 'link de carga · envío', `${l.destino} · ${medio}`, { entidad: 'link_carga', entidad_id: refToken(l.token), datos: { canal: medio } });
+}
+
+/** Compatibilidad con los formularios anteriores */
+export async function crearInvitacion(form: FormData) { return crearLinkCarga(form); }
+export async function anularInvitacion(form: FormData) { return cerrarLinkCarga(form); }
 
 // ── Inscripciones ─────────────────────────────────────────────────────
 async function cursoGestionable(id: string) {

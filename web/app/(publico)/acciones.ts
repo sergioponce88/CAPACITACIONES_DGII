@@ -1,9 +1,10 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { type Curso, DGII } from '@/lib/catalogos';
+import { CAMPOS_CURSO, type Curso } from '@/lib/catalogos';
 import { auditar, db } from '@/lib/datos';
 import { hoyISO, limpiarDoc } from '@/lib/formato';
+import { type LinkCarga, referente, refToken, tokenValido, vaDirectoADGII, vigente } from '@/lib/links';
 import { enviarEmail, linkWhatsapp, mensajes } from '@/lib/notif';
 import { fichaCompleta, puedeInscribirse } from '@/lib/validar';
 
@@ -49,21 +50,41 @@ export async function misCursos(legajo: string, dni: string) {
   return { persona: `${p.jerarquia ?? ''} ${p.apellido}, ${p.nombre ?? ''}`.trim(), dependencia: p.dependencia ?? '', lista: (data ?? []) as any[] };
 }
 
-/** Propuesta cargada desde un link de carga (Unidad Especial u organismo externo) */
+/**
+ * Propuesta cargada desde un Link de Carga (Escuela, Instituto, Unidad Especial u organismo externo).
+ * El servidor fija ciclo, quien propone y quien revisa según el link; del formulario solo toma los campos de la ficha.
+ */
 export async function enviarPorLink(token: string, datos: Curso) {
-  const { data: inv } = await db().from('invitaciones').select('*').eq('token', token).eq('activo', true).maybeSingle();
-  if (!inv || inv.vence < hoyISO()) return { ok: false, error: 'El link no es válido o venció.' };
-  const c: Curso = { ...datos, propone: inv.destino, escuela: inv.escuela };
-  const { errores } = fichaCompleta(c);
+  if (!tokenValido(token)) return { ok: false, error: 'El link no es válido.' };
+  const { data } = await db().from('invitaciones').select('*').eq('token', token).maybeSingle();
+  const l = data as LinkCarga | null;
+  if (!l || !vigente(l)) {
+    await auditar(l ? `link: ${l.destino}` : 'link desconocido', 'link de carga · envío rechazado',
+      l ? `${l.destino}: link ${l.estado === 'CERRADO' ? 'cerrado' : 'vencido'}` : 'token inexistente',
+      { entidad: 'link_carga', entidad_id: refToken(token) });
+    return { ok: false, error: 'El link no es válido, venció o fue cerrado. Pedí uno nuevo a la D.G.I.I.' };
+  }
+
+  const fila: Record<string, any> = {};
+  CAMPOS_CURSO.forEach((k) => { const v = (datos as any)?.[k]; fila[k] = v === '' ? null : v; });
+  fila.docentes = (datos?.docentes ?? []).filter((d) => d?.nombre?.trim());
+  if (fila.caracter !== 'Voluntario') { fila.inscripcion_desde = null; fila.inscripcion_hasta = null; }
+  Object.assign(fila, { ciclo: l.ciclo, propone: l.destino, escuela: l.escuela, organiza: fila.organiza || l.destino });
+  const { errores } = fichaCompleta(fila as Curso);
   if (errores.length) return { ok: false, error: errores.join(' ') };
-  const estado = inv.escuela === DGII ? 'ENVIADO' : 'RECIBIDO';
-  const { id: _, historial: __, estado: ___, ...limpio } = c as any;
-  const { data, error } = await db().from('cursos').insert({
-    ...limpio, estado, canal: `link ${token.slice(0, 6)}`, creado_por: `link: ${inv.destino}`,
-    historial: [{ fecha: new Date().toISOString(), usuario: inv.destino, accion: `Cargado por link (${estado === 'RECIBIDO' ? 'a revisión de la escuela' : 'a D.G.I.I.'})` }],
+
+  const estado = vaDirectoADGII(l) ? 'ENVIADO' : 'RECIBIDO';
+  const quien = referente(l) ? `${l.destino} (${referente(l)})` : l.destino;
+  const { data: nuevo, error } = await db().from('cursos').insert({
+    ...fila, estado, invitacion_token: l.token, canal: `link ${token.slice(0, 6)}`, creado_por: `link: ${quien}`,
+    historial: [{ fecha: new Date().toISOString(), usuario: quien, accion: `Cargado por link ${l.ciclo} (${estado === 'RECIBIDO' ? `a revisión de ${l.escuela}` : 'a D.G.I.I.'})` }],
   }).select('id').single();
   if (error) return { ok: false, error: error.message };
-  await db().from('invitaciones').update({ usos: (inv.usos ?? 0) + 1 }).eq('token', token);
-  await auditar(`link: ${inv.destino}`, 'propuesta por link', c.nombre);
-  return { ok: true, id: data.id };
+  // El contador del link (usos) lo suma la base con un trigger, sin carreras entre envíos simultáneos
+  await auditar(`link: ${quien}`, 'link de carga · curso cargado', `${fila.nombre} · ciclo ${l.ciclo}`, {
+    entidad: 'curso', entidad_id: nuevo.id, datos: { link: refToken(l.token), destino: l.destino, ciclo: l.ciclo, estado },
+  });
+  revalidatePath(`/carga/${token}`);
+  revalidatePath('/gestion/propuestas');
+  return { ok: true, id: nuevo.id };
 }

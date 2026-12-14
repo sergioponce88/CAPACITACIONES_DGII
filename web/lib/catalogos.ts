@@ -94,6 +94,11 @@ export type Curso = {
   historial?: { fecha: string; usuario: string; accion: string; comentario?: string }[]; canal?: string | null;
 };
 
+/** Campos de la ficha que se aceptan desde un formulario (lista blanca: el resto lo pone el servidor) */
+export const CAMPOS_CURSO: (keyof Curso)[] = ['ciclo', 'caracter', 'propone', 'escuela', 'organiza', 'nombre', 'edicion', 'tipo', 'area', 'modalidad',
+  'destinatarios', 'promociones', 'cupo', 'horas', 'internado', 'fecha_inicio', 'fecha_fin', 'horario', 'lugar', 'inscripcion_desde',
+  'inscripcion_hasta', 'docentes', 'objetivos', 'contenidos', 'normativa', 'evaluacion', 'requisitos', 'certifica', 'difusion'];
+
 /** Ciclo lectivo que se está planificando: desde octubre, el del año siguiente */
 export function cicloActual() {
   const h = new Date();

@@ -1,17 +1,18 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { Copiar } from '@/components/Copiar';
+import { EnvioLink } from '@/components/EnvioLink';
 import { EstadoCurso } from '@/components/Etiqueta';
 import { Mensajes } from '@/components/Mensajes';
 import { TarjetaCurso } from '@/components/TarjetaCurso';
-import { type Curso, EDITABLES, SISTEMA } from '@/lib/catalogos';
-import { db, dependencias, sesion } from '@/lib/datos';
-import { fecha, hoyISO, urlBase } from '@/lib/formato';
+import { cicloActual, type Curso, DGII, EDITABLES } from '@/lib/catalogos';
+import { db, type Dependencia, dependencias, type Sesion, sesion } from '@/lib/datos';
+import { fecha, fechaHora, hoyISO, sumarDias, urlBase } from '@/lib/formato';
+import { estadoLink, type LinkCarga, mensajeLinkCarga, referente, TIPOS_DESTINO, urlLink } from '@/lib/links';
 import { linkMail, linkWhatsapp } from '@/lib/notif';
-import { anularInvitacion, borrarCurso, cambiarEstado, crearInvitacion } from '../acciones';
+import { borrarCurso, cambiarEstado, cerrarLinkCarga, crearLinkCarga, reabrirLinkCarga, registrarEnvioLink } from '../acciones';
 
 export const dynamic = 'force-dynamic';
-type Q = { ver?: string; nuevo?: string; ok?: string; error?: string };
+type Q = { ver?: string; nuevo?: string; ok?: string; error?: string; ciclo?: string; estado?: string };
 
 export default async function Propuestas({ searchParams }: { searchParams: Promise<Q> }) {
   const s = await sesion();
@@ -34,7 +35,7 @@ export default async function Propuestas({ searchParams }: { searchParams: Promi
       <div className="pestanas">
         <Link href="?ver=mias" className={ver === 'mias' ? 'activa' : ''}>Mis propuestas ({mias.length})</Link>
         {generaLinks && <Link href="?ver=recibidos" className={ver === 'recibidos' ? 'activa' : ''}>Recibidos de unidades ({recibidos.length})</Link>}
-        {generaLinks && <Link href="?ver=links" className={ver === 'links' ? 'activa' : ''}>🔗 Links de carga</Link>}
+        {generaLinks && <Link href="?ver=links" className={ver === 'links' ? 'activa' : ''}>🔗 Links de carga {cicloActual()}</Link>}
       </div>
 
       {ver === 'mias' && (
@@ -76,64 +77,187 @@ export default async function Propuestas({ searchParams }: { searchParams: Promi
   );
 }
 
-async function Links({ s, q }: { s: Awaited<ReturnType<typeof sesion>>; q: Q }) {
-  const deps = (await dependencias(['unidad', 'externo', 'dependencia'])).map((d) => d.nombre);
-  let lista = db().from('invitaciones').select('*').order('creado_at', { ascending: false });
-  if (!s.esGestion) lista = lista.eq('escuela', s.mia);
-  const { data: invs } = await lista;
-  const nueva = q.nuevo ? (invs ?? []).find((i: any) => i.token === q.nuevo) : null;
-  const link = (tok: string) => `${urlBase()}/carga/${tok}`;
-  const texto = (i: any) => `*${SISTEMA}*\n\nSe solicita a ${i.destino} cargar sus propuestas de cursos para el Plan Anual de Capacitación ` +
-    `(un formulario por curso), hasta el ${fecha(i.vence)}:\n${link(i.token)}`;
+const ESTADOS_FILTRO = [['todos', 'Todos'], ['activo', 'Activos'], ['vencido', 'Vencidos'], ['cerrado', 'Cerrados']] as const;
+
+async function Links({ s, q }: { s: Sesion; q: Q }) {
+  const ciclo = Number(q.ciclo) || cicloActual();
+  const filtro = ESTADOS_FILTRO.some(([k]) => k === q.estado) ? q.estado! : 'todos';
+  const hoy = hoyISO();
+
+  // D.G.I.I. genera para Escuelas, Institutos y Unidades; una escuela, solo para unidades y organismos
+  const destinos = await dependencias(s.esGestion ? ['escuela', 'unidad', 'dependencia', 'externo'] : ['unidad', 'dependencia', 'externo']);
+  const revisores = s.esGestion ? await dependencias(['dgii', 'escuela']) : [];
+  const grupos: [string, Dependencia[]][] = [
+    ['Escuelas e Institutos', destinos.filter((d) => d.tipo === 'escuela')],
+    ['Unidades Especiales', destinos.filter((d) => d.tipo === 'unidad')],
+    ['Dependencias', destinos.filter((d) => d.tipo === 'dependencia')],
+    ['Organismos externos', destinos.filter((d) => d.tipo === 'externo')],
+  ];
+
+  let consulta = db().from('v_links_carga').select('*').eq('ciclo', ciclo).order('creado_at', { ascending: false });
+  if (!s.esGestion) consulta = consulta.eq('escuela', s.mia);
+  const { data, error } = await consulta;
+  const todos = (data ?? []) as LinkCarga[];
+  const lista = todos.filter((l) => filtro === 'todos' || estadoLink(l).clave === filtro);
+  const nueva = q.nuevo ? todos.find((l) => l.token === q.nuevo) : null;
+
+  const activos = todos.filter((l) => estadoLink(l).clave === 'activo');
+  const totalCursos = todos.reduce((n, l) => n + Number(l.cursos_cargados ?? 0), 0);
+  const sinCarga = activos.filter((l) => !Number(l.cursos_cargados ?? 0));
+  const href = (extra: Record<string, string | number>) =>
+    `?${new URLSearchParams({ ver: 'links', ciclo: String(ciclo), estado: filtro, ...Object.fromEntries(Object.entries(extra).map(([k, v]) => [k, String(v)])) })}`;
+
+  const envio = (l: LinkCarga, compacto = false) => {
+    const texto = mensajeLinkCarga(l);
+    return (
+      <EnvioLink texto={texto} link={urlLink(l.token)} wa={linkWhatsapp(l.whatsapp, texto)}
+        mail={l.email ? linkMail(l.email, `Plan Anual de Capacitación ${l.ciclo}: carga de propuestas`, texto) : null}
+        registrar={registrarEnvioLink.bind(null, l.token)} compacto={compacto} />
+    );
+  };
+
+  if (error) {
+    return (
+      <div className="panel vacio">
+        Falta actualizar la base de datos para los Links de Carga {ciclo}: corré <b>supabase/migrations/0003_links_carga_2027.sql</b> en Supabase → SQL Editor.
+        <p className="tenue">{error.message}</p>
+      </div>
+    );
+  }
+
   return (
     <>
-      <p className="tenue">Generá un link para que una Unidad Especial u organismo externo cargue sus cursos sin usuario. Lo que carguen llega a «Recibidos».</p>
+      <p className="tenue">
+        Cada Escuela, Instituto o Unidad Especial recibe un link único para cargar sus cursos del ciclo {ciclo} sin usuario.
+        Las Escuelas e Institutos cargan directo a D.G.I.I.; las Unidades pasan por la escuela que elijas (o por D.G.I.I.).
+      </p>
+
+      <div className="fila" style={{ alignItems: 'center' }}>
+        <div className="pestanas" style={{ margin: 0 }}>
+          {[ciclo - 1, ciclo, ciclo + 1].map((c) => (
+            <Link key={c} href={href({ ciclo: c })} className={c === ciclo ? 'activa' : ''}>Ciclo {c}</Link>
+          ))}
+        </div>
+        <div className="pestanas" style={{ margin: 0 }}>
+          {ESTADOS_FILTRO.map(([k, txt]) => (
+            <Link key={k} href={href({ estado: k })} className={k === filtro ? 'activa' : ''}>{txt}</Link>
+          ))}
+        </div>
+      </div>
+
+      <div className="fila">
+        <div className="panel" style={{ flex: 1 }}><div className="tenue">Links activos</div><b style={{ fontSize: 24 }}>{activos.length}</b></div>
+        <div className="panel" style={{ flex: 1 }}><div className="tenue">Cursos cargados por link</div><b style={{ fontSize: 24 }}>{totalCursos}</b></div>
+        <div className="panel" style={{ flex: 1 }}><div className="tenue">Activos sin cargas todavía</div><b style={{ fontSize: 24 }}>{sinCarga.length}</b></div>
+        <div className="panel" style={{ flex: 1 }}><div className="tenue">Vencidos o cerrados</div><b style={{ fontSize: 24 }}>{todos.length - activos.length}</b></div>
+      </div>
+
       {nueva && (
         <div className="panel" style={{ borderColor: 'var(--acento)' }}>
-          <b>Link para {nueva.destino}</b>
-          <p style={{ wordBreak: 'break-all' }}>{link(nueva.token)}</p>
-          <div className="fila">
-            <Copiar texto={link(nueva.token)} etiqueta="Copiar link" />
-            <a className="btn chico primario" style={{ flex: 'none' }} href={linkWhatsapp(nueva.whatsapp, texto(nueva))} target="_blank" rel="noreferrer">Enviar por WhatsApp</a>
-            {nueva.email && <a className="btn chico" style={{ flex: 'none' }} href={linkMail(nueva.email, 'Carga de propuestas de cursos', texto(nueva))}>Enviar por email</a>}
-          </div>
+          <div className="sub-titulo">Link para {nueva.destino} · ciclo {nueva.ciclo}</div>
+          <p style={{ wordBreak: 'break-all' }}>{urlLink(nueva.token)}</p>
+          <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 13, margin: '8px 0' }} className="tenue">{mensajeLinkCarga(nueva)}</pre>
+          {envio(nueva)}
           {!urlBase() && <p className="tenue">Configurá NEXT_PUBLIC_URL_BASE en Vercel para que el link salga completo.</p>}
         </div>
       )}
-      <form action={crearInvitacion} className="panel">
+
+      <form action={crearLinkCarga} className="panel">
+        <div className="sub-titulo">Generar link de carga</div>
         <div className="fila">
-          <div className="campo"><label>¿Para quién es el link?</label>
-            <select name="destino"><option value="">Elegí…</option>{deps.map((d) => <option key={d}>{d}</option>)}</select></div>
-          <div className="campo"><label>…o escribí otro organismo</label><input name="otro" placeholder="Ej.: Policía de Salta" /></div>
+          <div className="campo"><label>Escuela, Instituto o Unidad *</label>
+            <select name="destino" defaultValue="">
+              <option value="">Elegí…</option>
+              {grupos.filter(([, ds]) => ds.length).map(([g, ds]) => (
+                <optgroup key={g} label={g}>{ds.map((d) => <option key={d.id} value={d.id}>{d.sigla ? `${d.sigla} · ${d.nombre}` : d.nombre}</option>)}</optgroup>
+              ))}
+            </select></div>
+          <div className="campo"><label>…o escribí otro organismo</label><input name="otro" placeholder="Ej.: Policía de Salta" maxLength={200} /></div>
+        </div>
+        {s.esGestion && (
+          <div className="fila">
+            <div className="campo"><label>¿Quién revisa lo que cargue una Unidad u organismo?</label>
+              <select name="revisa" defaultValue={DGII}>
+                {revisores.map((d) => <option key={d.id} value={d.nombre}>{d.tipo === 'dgii' ? 'D.G.I.I. (directo)' : d.sigla || d.nombre}</option>)}
+              </select>
+              <small className="tenue">Si el link es para una Escuela o Instituto, sus cursos llegan directo a D.G.I.I.</small></div>
+          </div>
+        )}
+        <div className="fila">
+          <div className="campo" style={{ maxWidth: 120 }}><label>Ciclo *</label><input name="ciclo" type="number" defaultValue={ciclo} min={Number(hoy.slice(0, 4))} max={Number(hoy.slice(0, 4)) + 2} /></div>
+          <div className="campo" style={{ maxWidth: 190 }}><label>Fecha límite de carga *</label><input name="vence" type="date" defaultValue={sumarDias(hoy, 30)} min={hoy} max={sumarDias(hoy, 365)} required /></div>
+        </div>
+        <div className="sub-titulo" style={{ marginTop: 6 }}>Encargado / referente de la carga</div>
+        <div className="fila">
+          <div className="campo" style={{ maxWidth: 200 }}><label>Grado</label><input name="referente_grado" placeholder="Ej.: Comisario" maxLength={80} /></div>
+          <div className="campo"><label>Apellido y nombre *</label><input name="referente_nombre" required minLength={3} maxLength={200} /></div>
+          <div className="campo"><label>Cargo / función</label><input name="referente_cargo" placeholder="Ej.: Jefe de Instrucción" maxLength={120} /></div>
         </div>
         <div className="fila">
-          <div className="campo"><label>WhatsApp (opcional)</label><input name="whatsapp" inputMode="tel" /></div>
-          <div className="campo"><label>Email (opcional)</label><input name="email" type="email" /></div>
-          <div className="campo" style={{ maxWidth: 140 }}><label>Vence en (días)</label><input name="dias" type="number" defaultValue={30} min={1} max={180} /></div>
+          <div className="campo"><label>WhatsApp del referente</label><input name="whatsapp" inputMode="tel" placeholder="Si queda vacío, se usa el de la dependencia" /></div>
+          <div className="campo"><label>Email del referente</label><input name="email" type="email" /></div>
         </div>
-        <button className="btn primario">Generar link</button>
+        <button className="btn primario">🔗 Generar link</button>
       </form>
+
       <div className="panel">
-        <div className="sub-titulo">Links generados</div>
-        {!invs?.length && <p className="tenue">Todavía no hay links.</p>}
-        <table className="tabla">
-          <tbody>
-            {(invs ?? []).map((i: any) => {
-              const vigente = i.activo && i.vence >= hoyISO();
-              return (
-                <tr key={i.token}>
-                  <td><b>{i.destino}</b><br /><span className="tenue">→ {i.escuela}</span></td>
-                  <td className="tenue">vence {fecha(i.vence)} · {i.usos} curso(s)</td>
-                  <td>{vigente ? <span className="etiqueta ok">Activo</span> : <span className="etiqueta gris">Vencido o anulado</span>}</td>
-                  <td>{vigente && <div className="fila" style={{ flexWrap: 'nowrap' }}>
-                    <Copiar texto={link(i.token)} etiqueta="Link" />
-                    <form action={anularInvitacion} style={{ flex: 'none' }}><input type="hidden" name="token" value={i.token} /><button className="btn chico">Anular</button></form>
-                  </div>}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <div className="sub-titulo">Links del ciclo {ciclo} ({lista.length})</div>
+        {!lista.length && <p className="tenue">No hay links {filtro === 'todos' ? '' : `${ESTADOS_FILTRO.find(([k]) => k === filtro)?.[1].toLowerCase()} `}para este ciclo.</p>}
+        {!!lista.length && (
+          <table className="tabla">
+            <thead>
+              <tr><th>Destino</th><th>Referente</th><th>Vence</th><th>Estado</th><th>Trazabilidad</th><th>Acciones</th></tr>
+            </thead>
+            <tbody>
+              {lista.map((l) => {
+                const e = estadoLink(l);
+                const n = Number(l.cursos_cargados ?? 0);
+                return (
+                  <tr key={l.token}>
+                    <td>
+                      <b>{l.destino}</b><br />
+                      <span className="tenue">{TIPOS_DESTINO[l.tipo_destino ?? 'externo']} · {l.tipo_destino === 'escuela' || l.escuela === DGII ? '→ D.G.I.I.' : `→ ${l.escuela}`}</span>
+                    </td>
+                    <td>
+                      {referente(l) || <span className="tenue">—</span>}
+                      {l.referente_cargo && <><br /><span className="tenue">{l.referente_cargo}</span></>}
+                      {l.whatsapp && <><br /><span className="tenue">📱 {l.whatsapp}</span></>}
+                    </td>
+                    <td>{fecha(l.vence)}</td>
+                    <td>
+                      <span className={`etiqueta ${e.clase}`}>{e.texto}</span>
+                      {l.estado === 'CERRADO' && l.motivo_cierre && <><br /><span className="tenue">{l.motivo_cierre}</span></>}
+                    </td>
+                    <td className="tenue">
+                      <b>{n}</b> curso(s) cargado(s)
+                      {n > 0 && <><br />{l.en_revision ?? 0} en revisión · {l.aprobados ?? 0} aprobados · {l.observados ?? 0} observados · {l.rechazados ?? 0} rechazados</>}
+                      <br />{l.accesos ?? 0} apertura(s){l.ultimo_acceso_at ? ` · última ${fechaHora(l.ultimo_acceso_at)}` : ''}
+                      {l.ultimo_curso_at && <><br />Última carga: {fechaHora(l.ultimo_curso_at)}</>}
+                      <br />Generó: {l.creado_por ?? '—'} · {fecha(l.creado_at)}
+                    </td>
+                    <td>
+                      {e.clave === 'activo' && (
+                        <>
+                          {envio(l, true)}
+                          <form action={cerrarLinkCarga} className="fila" style={{ flexWrap: 'nowrap', marginTop: 6 }}>
+                            <input type="hidden" name="token" value={l.token} />
+                            <input name="motivo" placeholder="Motivo (opcional)" maxLength={300} style={{ minWidth: 0 }} />
+                            <button className="btn chico" style={{ flex: 'none' }}>🔒 Cerrar</button>
+                          </form>
+                        </>
+                      )}
+                      <form action={reabrirLinkCarga} className="fila" style={{ flexWrap: 'nowrap', marginTop: 6 }}>
+                        <input type="hidden" name="token" value={l.token} />
+                        <input name="vence" type="date" defaultValue={sumarDias(l.vence > hoy ? l.vence : hoy, 15)} min={hoy} max={sumarDias(hoy, 365)} style={{ minWidth: 0 }} />
+                        <button className="btn chico" style={{ flex: 'none' }}>{e.clave === 'activo' ? '📅 Prorrogar' : '🔓 Reabrir'}</button>
+                      </form>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
       </div>
     </>
   );

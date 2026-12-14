@@ -58,8 +58,18 @@ export async function ocupacion(ids: string[]) {
   return m;
 }
 
-export async function auditar(usuario: string, accion: string, detalle = '') {
-  await db().from('auditoria').insert({ usuario, accion, detalle: detalle.slice(0, 2000) });
+export type Rastro = { entidad?: string; entidad_id?: string; datos?: Record<string, unknown> };
+
+/** Registra una acción en la auditoría. Con «rastro» guarda además la entidad afectada y datos estructurados. */
+export async function auditar(usuario: string, accion: string, detalle = '', rastro?: Rastro) {
+  const base = { usuario: usuario.slice(0, 200), accion, detalle: detalle.slice(0, 2000) };
+  const fila = rastro ? { ...base, entidad: rastro.entidad ?? null, entidad_id: rastro.entidad_id ?? null, datos: rastro.datos ?? null } : base;
+  const { error } = await db().from('auditoria').insert(fila);
+  if (error && rastro) {
+    // Si todavía no se corrió la migración 0003 (sin columnas entidad/datos), se registra igual lo básico
+    const r = await db().from('auditoria').insert(base);
+    if (r.error) console.error('auditoría:', r.error.message);
+  } else if (error) console.error('auditoría:', error.message);
 }
 
 export async function agregarHistorial(id: string, usuario: string, accion: string, comentario = '') {
