@@ -11,7 +11,10 @@ export async function ingresar(form: FormData) {
   const volver = volverRaw.startsWith('/') && !volverRaw.startsWith('//') ? volverRaw : '/gestion';
   const sb = await supabaseServidor();
   const { error } = await sb.auth.signInWithPassword({ email: await emailDeUsuario(legajo), password: clave });
-  if (error) redirect(`/login?error=${encodeURIComponent(mensajeError(error))}`);
+  if (error) {
+    const m = mensajeError(error);
+    redirect(`/login?error=${encodeURIComponent(m.includes('fetch failed') ? 'No hay conexión con la base de datos. Revisá la instalación en /estado.' : m)}`);
+  }
   redirect(volver);
 }
 

@@ -1,12 +1,13 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
+import { claveAnon, urlSupabase } from './lib/supabase/config';
 
 /** Solo /gestion pide usuario: la cartelera, el calendario, la inscripción y los links de carga son públicos. */
 export async function middleware(request: NextRequest) {
   let response = NextResponse.next({ request });
   const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    urlSupabase(),
+    claveAnon(),
     {
       cookies: {
         getAll() {

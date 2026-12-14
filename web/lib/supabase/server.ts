@@ -1,12 +1,13 @@
 import { createServerClient } from '@supabase/ssr';
 import { createClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
+import { claveAnon, claveServicio, urlSupabase } from './config';
 
 export async function supabaseServidor() {
   const store = await cookies();
   return createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    urlSupabase(),
+    claveAnon(),
     {
       cookies: {
         getAll() {
@@ -27,8 +28,8 @@ export async function supabaseServidor() {
 /** Cliente con service role: solo en el servidor y solo para administración. */
 export function supabaseAdmin() {
   return createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
+    urlSupabase(),
+    claveServicio(),
     { auth: { persistSession: false, autoRefreshToken: false } },
   );
 }
