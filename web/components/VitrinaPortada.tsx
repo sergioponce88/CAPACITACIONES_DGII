@@ -50,17 +50,10 @@ export function VitrinaPortada({ items }: { items: ItemCartelera[] }) {
           const abierta = c.caracter === 'Voluntario' && c.etiqueta.abierta;
           return (
             <Link key={c.id} href={`/curso/${c.id}`} className="vt-slide" aria-label={`${c.nombre}: ver ficha`}>
-              <BannerCurso banner={c.banner} nombre={c.nombre} escuela={c.escuela} area={c.area} tipo={c.tipo} caracter={c.caracter} rango={c.rango} lugar={c.lugar} horas={c.horas} variante="vitrina" />
-              {/* Con flyer el texto va en el pie (sobre un degradado inferior); sin flyer la placa ya lo trae y el pie lleva solo el botón */}
-              <div className={`vt-pie ${c.banner ? '' : 'solo'}`}>
-                {c.banner && (
-                  <div>
-                    <b>{c.nombre}{c.edicion ? ` · ${c.edicion}` : ''}</b>
-                    <small>📅 {c.rango} · 🏫 {c.escuela}</small>
-                  </div>
-                )}
-                <span className={`vt-cta ${abierta ? 'abierta' : ''}`}>{abierta ? '✍️ Inscribirme' : 'Ver ficha →'}</span>
-              </div>
+              {/* La placa trae todo (escudo, insignias, título, datos y franja de llamado a la acción): nada se superpone ni se repite */}
+              <BannerCurso banner={c.banner} nombre={`${c.nombre}${c.edicion ? ` · ${c.edicion}` : ''}`} escuela={c.escuela} area={c.area} tipo={c.tipo} caracter={c.caracter}
+                modalidad={c.modalidad} rango={c.rango} horario={c.horario} lugar={c.lugar} horas={c.horas}
+                cta={abierta ? (c.cierra ? 'Inscripción abierta · cierra pronto' : 'Inscripción abierta') : c.etiqueta.texto} ctaAbierta={abierta} variante="vitrina" />
             </Link>
           );
         })}

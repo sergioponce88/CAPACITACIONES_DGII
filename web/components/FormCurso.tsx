@@ -868,8 +868,8 @@ export function FormCurso({
                 onChange={(e) => elegirArchivo(e.target.files?.[0] ?? null)} aria-label="Adjuntar proyecto o programa oficial" />
               {errArchivo && <Alerta nivel="rojo">{errArchivo}</Alerta>}
             </Campo>
-            <Campo etiqueta="Flyer / banner promocional (opcional)"
-              ayuda="Se muestra en la portada, en la cartelera y en la ficha del curso. Recomendado: placa horizontal 16:9 (1280×720 px) o flyer cuadrado (1080×1080 px). JPG, PNG o WebP · máximo 5 MB. Si no subsís uno, se genera una cabecera institucional con el escudo y los datos del curso.">
+            <Campo etiqueta="Foto representativa del curso (opcional)"
+              ayuda="Subí una foto representativa de la temática del curso (ej. práctica, aula o equipamiento); el sistema la integrará automáticamente de fondo con el logo oficial y los datos del curso. Mejor horizontal (1280×720 px, 16:9) y sin texto propio. JPG, PNG o WebP · máximo 5 MB. Si no subís una, se usa la placa institucional azul con el escudo.">
               {(bannerPrevia || (bannerActual && !quitarBanner)) && (
                 <div className="g-archivo" style={{ display: 'block' }}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -907,7 +907,7 @@ export function FormCurso({
               <button type="button" className="g-link" onClick={() => ir(7)}>✏️ Cambiar</button>
             </div>
             <div className="g-adjunto-resumen">
-              🖼️ Flyer promocional: <b>{banner ? banner.name : quitarBanner ? 'se quitará al guardar' : bannerActual ? 'el actual' : 'ninguno (se genera una cabecera institucional)'}</b>
+              🖼️ Foto de la placa: <b>{banner ? banner.name : quitarBanner ? 'se quitará al guardar' : bannerActual ? 'el actual' : 'ninguna (se usa la placa institucional con el escudo)'}</b>
               <button type="button" className="g-link" onClick={() => ir(7)}>✏️ Cambiar</button>
             </div>
             <label className="g-check g-confirmo">
