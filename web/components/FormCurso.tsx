@@ -50,6 +50,8 @@ const armarHorario = (d: string, a: string, dias: string[]) => `${d} a ${a}${dia
 type Extra = {
   estado?: string | null; observaciones?: string | null; historial?: any[] | null;
   proyecto_archivo_url?: string | null; proyecto_archivo_nombre?: string | null;
+  /** Flyer / banner promocional (URL pública en Storage) */
+  banner_url?: string | null;
 };
 type Datos = Partial<Curso> & Extra;
 
@@ -57,6 +59,10 @@ type Datos = Partial<Curso> & Extra;
 const MAX_ADJUNTO = 10 * 1024 * 1024;
 const EXT_ADJUNTO = ['pdf', 'doc', 'docx'];
 const mb = (n: number) => `${(n / 1048576).toFixed(1).replace('.', ',')} MB`;
+
+/** Banner / flyer promocional: JPG, PNG o WebP, hasta 5 MB */
+const MAX_BANNER = 5 * 1024 * 1024;
+const EXT_BANNER = ['jpg', 'jpeg', 'png', 'webp'];
 
 /** Palabras de la observación → campo y paso del formulario a corregir (se busca sin tildes y en minúsculas) */
 const OBS_CAMPOS: { k: string; paso: number; re: RegExp }[] = [
@@ -267,6 +273,15 @@ export function FormCurso({
   const [errArchivo, setErrArchivo] = useState('');
   const [falloAdjunto, setFalloAdjunto] = useState('');
   const inputArchivo = useRef<HTMLInputElement>(null);
+
+  // Banner / flyer promocional (se sube a Storage al guardar o enviar)
+  const [banner, setBanner] = useState<File | null>(null);
+  const [bannerPrevia, setBannerPrevia] = useState('');
+  const [bannerActual, setBannerActual] = useState<string | null>(inicial.banner_url ?? null);
+  const [quitarBanner, setQuitarBanner] = useState(false);
+  const [errBanner, setErrBanner] = useState('');
+  const [avisoBanner, setAvisoBanner] = useState('');
+  const inputBanner = useRef<HTMLInputElement>(null);
   const m = (k: string) => obs.campos.has(k);
   const autorObs = useMemo(() => {
     const h = [...(inicial.historial ?? [])].reverse().find((x: any) => /observ/i.test(String(x?.accion ?? '')));
@@ -283,6 +298,40 @@ export function FormCurso({
     if (f.size > MAX_ADJUNTO) { limpiar(); setErrArchivo(`El archivo pesa ${mb(f.size)}: el máximo permitido es 10 MB.`); return; }
     setArchivo(f); setQuitar(false);
   };
+
+  const elegirBanner = (f: File | null) => {
+    setErrBanner(''); setAvisoBanner('');
+    const limpiar = () => { setBanner(null); if (inputBanner.current) inputBanner.current.value = ''; };
+    if (!f) { limpiar(); return; }
+    const ext = f.name.split('.').pop()?.toLowerCase() ?? '';
+    if (!EXT_BANNER.includes(ext) || !/^image\/(jpeg|png|webp)$/.test(f.type || `image/${ext === 'jpg' ? 'jpeg' : ext}`)) { limpiar(); setErrBanner('Solo se admiten imágenes JPG, PNG o WebP.'); return; }
+    if (f.size === 0) { limpiar(); setErrBanner('La imagen está vacía.'); return; }
+    if (f.size > MAX_BANNER) { limpiar(); setErrBanner(`La imagen pesa ${mb(f.size)}: el máximo permitido es 5 MB.`); return; }
+    setBanner(f); setQuitarBanner(false);
+  };
+
+  // Vista previa inmediata del flyer elegido (y aviso si el formato no es el recomendado)
+  useEffect(() => {
+    if (!banner) { setBannerPrevia(''); return; }
+    const url = URL.createObjectURL(banner);
+    setBannerPrevia(url);
+    const im = new Image();
+    im.onload = () => {
+      const r = im.naturalWidth / im.naturalHeight;
+      const avisos: string[] = [];
+      if (im.naturalWidth < 800) avisos.push(`La imagen es chica (${im.naturalWidth}×${im.naturalHeight} px) y puede verse borrosa: lo ideal son 1280×720 px o más.`);
+      if (!(r >= 1.6 && r <= 1.95) && !(r >= 0.9 && r <= 1.1)) avisos.push('El formato no es el recomendado (16:9 o cuadrado): se mostrará completo, con bordes difuminados a los costados.');
+      setAvisoBanner(avisos.join(' '));
+    };
+    im.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [banner]);
+
+  // Al editar un curso, trae el banner actual (la pantalla de edición puede no enviarlo)
+  useEffect(() => {
+    if (!inicial.id || inicial.banner_url !== undefined) return;
+    fetch(`/api/banner-curso?curso=${inicial.id}`).then((r) => (r.ok ? r.json() : null)).then((j) => { if (j?.url) setBannerActual(j.url); }).catch(() => { /* sin banner actual */ });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Observación: al llegar a un paso observado, lleva la vista al primer campo marcado en rojo
   useEffect(() => {
@@ -384,15 +433,41 @@ export function FormCurso({
     } catch (e: any) { return e?.message ?? 'Error al subir el archivo.'; }
   };
 
+  /** Sube, reemplaza o quita el banner del curso ya guardado. Devuelve el motivo si falla (el curso queda guardado igual) */
+  const sincronizarBanner = async (id: string): Promise<string> => {
+    const llamar = async (cuerpo: Record<string, unknown>) => {
+      const res = await fetch('/api/banner-curso', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ curso: id, ...cuerpo }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error ?? 'No se pudo procesar la imagen.');
+      return j;
+    };
+    try {
+      if (banner) {
+        const firma = await llamar({ accion: 'firmar', nombre: banner.name, size: banner.size });
+        const fd = new FormData();
+        fd.append('cacheControl', '3600');
+        fd.append('', banner);
+        const subida = await fetch(firma.signedUrl, { method: 'PUT', body: fd });
+        if (!subida.ok) throw new Error('Falló la subida del flyer. Revisá la conexión y volvé a subirlo desde «Editar».');
+        await llamar({ accion: 'confirmar', path: firma.path });
+      } else if (quitarBanner && bannerActual) {
+        await llamar({ accion: 'quitar' });
+      }
+      return '';
+    } catch (e: any) { return `Flyer: ${e?.message ?? 'error al subir la imagen.'}`; }
+  };
+
   const guardar = (enviar: boolean) => empezar(async () => {
     // El adjunto se maneja aparte: no viaja con los datos del curso
     const limpio: any = { ...c };
-    delete limpio.proyecto_archivo_url; delete limpio.proyecto_archivo_nombre;
+    delete limpio.proyecto_archivo_url; delete limpio.proyecto_archivo_nombre; delete limpio.banner_url;
     const r = await accion(limpio as Curso, enviar);
     if (r.ok) {
       borrarBorrador();
       const idCurso = r.id ?? inicial.id ?? '';
-      const falla = idCurso && (archivo || quitar) ? await sincronizarAdjunto(idCurso) : '';
+      const fallaAdj = idCurso && (archivo || quitar) ? await sincronizarAdjunto(idCurso) : '';
+      const fallaBan = idCurso && (banner || quitarBanner) ? await sincronizarBanner(idCurso) : '';
+      const falla = [fallaAdj, fallaBan].filter(Boolean).join(' · ');
       setFalloAdjunto(falla);
       // Si era un tipo nuevo, ya queda en las tarjetas para el próximo curso que cargue en esta misma pantalla
       if (otroTipo && c.tipo) {
@@ -754,6 +829,28 @@ export function FormCurso({
                 onChange={(e) => elegirArchivo(e.target.files?.[0] ?? null)} aria-label="Adjuntar proyecto o programa oficial" />
               {errArchivo && <Alerta nivel="rojo">{errArchivo}</Alerta>}
             </Campo>
+            <Campo etiqueta="Flyer / banner promocional (opcional)"
+              ayuda="Se muestra en la portada, en la cartelera y en la ficha del curso. Recomendado: placa horizontal 16:9 (1280×720 px) o flyer cuadrado (1080×1080 px). JPG, PNG o WebP · máximo 5 MB. Si no subsís uno, se genera una cabecera institucional con el escudo y los datos del curso.">
+              {(bannerPrevia || (bannerActual && !quitarBanner)) && (
+                <div className="g-archivo" style={{ display: 'block' }}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={bannerPrevia || bannerActual || ''} alt="Vista previa del flyer"
+                    style={{ width: '100%', maxWidth: 480, aspectRatio: '16 / 9', objectFit: 'contain', background: '#0f172a', borderRadius: 10, display: 'block' }} />
+                  <div style={{ marginTop: 6, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <span>{banner ? <>🖼️ <b>{banner.name}</b> · {mb(banner.size)} <small>(se sube al guardar)</small></> : '🖼️ Flyer actual'}</span>
+                    <button type="button" className="g-link" onClick={() => { if (banner) elegirBanner(null); else setQuitarBanner(true); }}>✕ Quitar</button>
+                  </div>
+                </div>
+              )}
+              {bannerActual && quitarBanner && !banner && (
+                <div className="g-archivo"><span>Se quitará el flyer al guardar.</span>
+                  <button type="button" className="g-link" onClick={() => setQuitarBanner(false)}>Deshacer</button></div>
+              )}
+              <input ref={inputBanner} type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                onChange={(e) => elegirBanner(e.target.files?.[0] ?? null)} aria-label="Subir flyer o banner del curso" />
+              {errBanner && <Alerta nivel="rojo">{errBanner}</Alerta>}
+              {avisoBanner && <Alerta nivel="ambar">{avisoBanner}</Alerta>}
+            </Campo>
           </>
         )}
 
@@ -768,6 +865,10 @@ export function FormCurso({
             <FichaOficial c={c} hd={hd} dias={dias} para={destinoEnvio} quien={solicitante} alEditar={ir} marcados={obs.pasos} />
             <div className={`g-adjunto-resumen${m('adjunto') ? ' obs' : ''}`}>
               📎 Proyecto adjunto: <b>{archivo ? archivo.name : quitar ? 'se quitará al guardar' : inicial.proyecto_archivo_nombre || 'ninguno (opcional)'}</b>
+              <button type="button" className="g-link" onClick={() => ir(7)}>✏️ Cambiar</button>
+            </div>
+            <div className="g-adjunto-resumen">
+              🖼️ Flyer promocional: <b>{banner ? banner.name : quitarBanner ? 'se quitará al guardar' : bannerActual ? 'el actual' : 'ninguno (se genera una cabecera institucional)'}</b>
               <button type="button" className="g-link" onClick={() => ir(7)}>✏️ Cambiar</button>
             </div>
             <label className="g-check g-confirmo">

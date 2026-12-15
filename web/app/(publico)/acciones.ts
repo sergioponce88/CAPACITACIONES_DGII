@@ -43,6 +43,132 @@ export async function inscribirse(cursoId: string, legajo: string, dni: string) 
   return { ok: true, mensaje: `Listo, ${p.jerarquia ?? ''} ${p.apellido}. Tu solicitud quedó registrada: falta el aval de tu jefe y la confirmación de la escuela.`, wa };
 }
 
+// ── Inscripción pública completa: datos de contacto y destino actual ──────────────────────────────────────────────
+export type DatosInscripcion = {
+  legajo: string; dni: string; jerarquia: string; apellido: string; nombre: string; dependencia: string; celular: string; email: string;
+};
+export type ConsultaEfectivo =
+  | { estado: 'faltan'; mensaje: string }
+  | { estado: 'nuevo'; mensaje: string }
+  | { estado: 'dni'; mensaje: string }
+  | { estado: 'inactivo'; mensaje: string }
+  | { estado: 'encontrado'; mensaje: string; datos: { jerarquia: string; apellido: string; nombre: string; dependencia: string; celular: string; email: string } };
+
+const sinTildes = (v: string) => v.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+const texto = (v: unknown, max = 80) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+const emailValido = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
+
+/** Consulta rápida: solo devuelve datos si legajo y DNI coinciden (para autocompletar el formulario) */
+export async function consultarEfectivo(legajo: string, dni: string): Promise<ConsultaEfectivo> {
+  const lg = limpiarDoc(legajo), dn = limpiarDoc(dni);
+  if (!lg || !dn) return { estado: 'faltan', mensaje: 'Ingresá tu legajo y tu DNI.' };
+  const { data } = await db().from('personal').select('*').eq('legajo', lg).maybeSingle();
+  if (!data) return { estado: 'nuevo', mensaje: 'Tu legajo todavía no está en el sistema. Completá tus datos: quedarás registrado al inscribirte.' };
+  if (limpiarDoc(data.dni) !== dn) return { estado: 'dni', mensaje: 'El legajo existe pero el DNI no coincide. Revisá ambos números; si son correctos, consultá en tu dependencia.' };
+  if (!data.activo) return { estado: 'inactivo', mensaje: 'Tu legajo figura inactivo. Consultá en tu dependencia.' };
+  return {
+    estado: 'encontrado', mensaje: 'Encontramos tus datos. Verificá que estén al día (dependencia, WhatsApp y email) antes de inscribirte.',
+    datos: {
+      jerarquia: data.jerarquia ?? '', apellido: data.apellido ?? '', nombre: data.nombre ?? '',
+      dependencia: data.dependencia ?? '', celular: data.celular ?? '', email: data.email ?? '',
+    },
+  };
+}
+
+/**
+ * Inscripción con datos completos. Valida legajo + DNI, y al confirmar deja al efectivo cargado/actualizado en «personal»:
+ *  - si no estaba: se da de alta como autoinscripto (sin verificar) en la dependencia que indicó;
+ *  - si estaba: se actualizan dependencia, WhatsApp y email, y se completan los datos de identidad que faltaban.
+ * Así el jefe de la dependencia lo ve en su personal y la escuela puede notificarlo por WhatsApp/Email.
+ */
+export async function inscribirseCompleto(cursoId: string, d: DatosInscripcion) {
+  const legajo = limpiarDoc(d.legajo), dni = limpiarDoc(d.dni);
+  const jerarquia = texto(d.jerarquia, 60), apellido = texto(d.apellido), nombre = texto(d.nombre);
+  const celular = String(d.celular ?? '').replace(/\D/g, ''), email = texto(d.email, 120).toLowerCase();
+  const faltan: string[] = [];
+  if (!legajo) faltan.push('legajo');
+  if (!dni) faltan.push('DNI');
+  if (!jerarquia) faltan.push('jerarquía');
+  if (apellido.length < 2) faltan.push('apellido');
+  if (nombre.length < 2) faltan.push('nombre');
+  if (!texto(d.dependencia)) faltan.push('dependencia');
+  if (faltan.length) return { ok: false, mensaje: `Completá los datos obligatorios: ${faltan.join(', ')}.` };
+  if (celular.length < 8 || celular.length > 15) return { ok: false, mensaje: 'El WhatsApp debe tener entre 8 y 15 dígitos (con código de área, sin 0 ni 15).' };
+  if (!emailValido(email)) return { ok: false, mensaje: 'El email no es válido.' };
+
+  // La dependencia debe ser una del catálogo (así la ve el jefe en su personal), salvo que sea la que ya tenía cargada
+  const { data: deps } = await db().from('dependencias').select('nombre').eq('activa', true);
+  const catalogo = ((deps ?? []) as any[]).map((x) => String(x.nombre));
+  const { data: ex } = await db().from('personal').select('*').eq('legajo', legajo).maybeSingle();
+  const pedida = sinTildes(String(d.dependencia));
+  const dependencia = catalogo.find((n) => sinTildes(n) === pedida) ?? (ex && sinTildes(String(ex.dependencia ?? '')) === pedida ? String(ex.dependencia) : '');
+  if (!dependencia) return { ok: false, mensaje: 'Elegí tu dependencia de la lista (escribila y seleccioná la opción que aparece).' };
+
+  if (ex) {
+    if (limpiarDoc(ex.dni) !== dni) return { ok: false, mensaje: 'Legajo y DNI no coinciden. Revisá ambos números; si son correctos, consultá en tu dependencia.' };
+    if (!ex.activo) return { ok: false, mensaje: 'Tu legajo figura inactivo. Consultá en tu dependencia.' };
+  } else {
+    const { data: mismoDni } = await db().from('personal').select('legajo').eq('dni', dni).limit(1);
+    if (mismoDni?.length) return { ok: false, mensaje: 'Ese DNI ya figura registrado con otro legajo. Revisá tu número de legajo; si es correcto, consultá en tu dependencia.' };
+  }
+
+  const { data: c } = await db().from('cursos').select('*').eq('id', cursoId).maybeSingle();
+  if (!c) return { ok: false, mensaje: 'El curso no existe.' };
+  // Se arma cómo quedaría el efectivo y se controla si puede inscribirse ANTES de escribir nada en la base
+  const p = {
+    ...(ex ?? {}), legajo, dni, activo: true, dependencia, celular, email,
+    jerarquia: ex?.jerarquia || jerarquia, apellido: ex?.apellido || apellido, nombre: ex?.nombre || nombre,
+  } as any;
+  const motivo = puedeInscribirse(c as Curso, p, hoyISO());
+  if (motivo) return { ok: false, mensaje: motivo };
+
+  // Alta o actualización en «personal»
+  const ahora = new Date().toISOString();
+  let alta = false;
+  const cambios: Record<string, string> = {};
+  if (!ex) {
+    const fila = { legajo, dni, jerarquia, apellido, nombre, dependencia, celular, email, activo: true, actualizado: ahora };
+    let { error } = await db().from('personal').insert({ ...fila, origen: 'AUTOINSCRIPCION', verificado: false });
+    if (error) ({ error } = await db().from('personal').insert(fila)); // aún sin las columnas de origen/verificación
+    if (error) return { ok: false, mensaje: `No se pudo registrar tus datos: ${error.message}` };
+    alta = true;
+    await auditar(`legajo ${legajo}`, 'personal · alta por autoinscripción', `${apellido}, ${nombre} · ${dependencia}`, { entidad: 'personal', entidad_id: legajo });
+  } else {
+    if (sinTildes(String(ex.dependencia ?? '')) !== sinTildes(dependencia)) cambios.dependencia = dependencia;
+    if (String(ex.celular ?? '').replace(/\D/g, '') !== celular) cambios.celular = celular;
+    if (String(ex.email ?? '').toLowerCase() !== email) cambios.email = email;
+    if (!ex.jerarquia) cambios.jerarquia = jerarquia;
+    if (!ex.apellido) cambios.apellido = apellido;
+    if (!ex.nombre) cambios.nombre = nombre;
+    if (Object.keys(cambios).length) {
+      const { error } = await db().from('personal').update({ ...cambios, actualizado: ahora }).eq('legajo', legajo);
+      if (error) return { ok: false, mensaje: `No se pudieron actualizar tus datos: ${error.message}` };
+      await auditar(`legajo ${legajo}`, 'personal · datos actualizados por autoinscripción',
+        Object.keys(cambios).map((k) => `${k}: ${k === 'dependencia' ? `${ex.dependencia ?? '—'} → ${dependencia}` : 'actualizado'}`).join(' · '), { entidad: 'personal', entidad_id: legajo });
+    }
+  }
+
+  const { error: eIns } = await db().from('inscripciones').insert({ curso_id: cursoId, legajo, via: 'AUTO', estado: 'SOLICITADA', usuario: `autoinscripción ${legajo}` });
+  if (eIns) return { ok: false, mensaje: eIns.message.includes('duplicate') ? 'Ya figurás inscripto en este curso.' : eIns.message };
+  await auditar(`legajo ${legajo}`, 'autoinscripción', `${c.nombre}`);
+
+  // Aviso al jefe de la dependencia ACTUAL: link de WhatsApp para que lo mande el propio efectivo, y email si está configurado
+  const { data: dep } = await db().from('dependencias').select('*').eq('nombre', dependencia).maybeSingle();
+  const aviso = mensajes.avalJefe(c as Curso, p);
+  let wa = '';
+  if (dep?.whatsapp) {
+    wa = linkWhatsapp(dep.whatsapp, aviso);
+    await db().from('notificaciones').insert({ curso_id: cursoId, legajo, canal: 'WhatsApp', destino: dep.whatsapp, asunto: 'Pedido de aval', mensaje: aviso, estado: 'link generado', usuario: 'cartelera' });
+  }
+  if (dep?.email) {
+    const r = await enviarEmail(dep.email, `Pedido de aval: ${c.nombre}`, aviso);
+    await db().from('notificaciones').insert({ curso_id: cursoId, legajo, canal: 'Email', destino: dep.email, asunto: 'Pedido de aval', mensaje: aviso, estado: r.ok ? 'enviado' : r.detalle, usuario: 'cartelera' });
+  }
+  revalidatePath('/');
+  const extra = alta ? ' Te registramos en el sistema: tu jefe de dependencia ya puede verte en su personal.' : Object.keys(cambios).length ? ' Actualizamos tus datos de contacto/destino.' : '';
+  return { ok: true, mensaje: `Listo, ${p.jerarquia ?? ''} ${p.apellido}. Tu solicitud quedó registrada: falta el aval de tu jefe y la confirmación de la escuela.${extra}`, wa };
+}
+
 export async function misCursos(legajo: string, dni: string) {
   const p = await efectivo(legajo, dni);
   if (!p) return { error: 'Legajo y DNI no coinciden con un efectivo en actividad.' };

@@ -1,11 +1,13 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { BannerCurso } from '@/components/BannerCurso';
 import { Copiar } from '@/components/Copiar';
 import { Caracter } from '@/components/Etiqueta';
 import { EN_CARTELERA } from '@/lib/catalogos';
-import { curso, ocupacion } from '@/lib/datos';
+import { curso, db, ocupacion } from '@/lib/datos';
 import { fecha, hoyISO } from '@/lib/formato';
 import { linkWhatsapp, mensajes } from '@/lib/notif';
+import { opcionesInscripcion } from '@/lib/opcionesInscripcion';
 import { etiquetaCartelera } from '@/lib/validar';
 import { Inscribir } from './Inscribir';
 
@@ -22,6 +24,10 @@ export default async function DetalleCurso({ params }: { params: Promise<{ id: s
   const abierta = voluntario && e.abierta;
   const docentes = (c.docentes ?? []).filter((d) => d.nombre?.trim());
   const claseLugares = libres === 0 ? 'cero' : libres <= Math.max(3, Math.round(c.cupo * 0.15)) ? 'poco' : 'ok';
+  // Flyer del curso (consulta aparte: no falla si aún no se corrió el SQL de banners) y opciones de los desplegables de inscripción
+  const { data: bn } = await db().from('cursos').select('banner_url').eq('id', id).maybeSingle();
+  const banner = ((bn as any)?.banner_url as string | null) ?? null;
+  const opciones = abierta ? await opcionesInscripcion() : { jerarquias: [], dependencias: [] };
 
   return (
     <>
@@ -32,6 +38,8 @@ export default async function DetalleCurso({ params }: { params: Promise<{ id: s
       </nav>
 
       <section className={`cz-ficha-cab ${abierta ? 'abierta' : ''}`}>
+        <BannerCurso banner={banner} nombre={c.nombre} escuela={c.organiza || c.escuela} area={c.area} tipo={c.tipo} caracter={c.caracter}
+          rango={`${fecha(c.fecha_inicio)} al ${fecha(c.fecha_fin)}`} horas={Number(c.horas)} variante="cabecera" />
         <div className="cz-badges">
           <Caracter valor={c.caracter} />
           <span className={`etiqueta ${e.clase}`}>{e.texto}</span>
@@ -83,7 +91,7 @@ export default async function DetalleCurso({ params }: { params: Promise<{ id: s
         </div>
         <div>
           <div id="inscripcion" style={{ scrollMarginTop: 14 }}>
-            {abierta ? <Inscribir cursoId={id} />
+            {abierta ? <Inscribir cursoId={id} jerarquias={opciones.jerarquias} dependencias={opciones.dependencias} />
               : <div className="panel"><b>{e.texto}</b><p className="tenue">
                 {c.caracter === 'Obligatorio' ? 'Este curso es obligatorio: el personal lo designa la escuela o su dependencia.' : 'La inscripción no está abierta en este momento.'}</p>
                 <Link href="/mis-cursos" className="cz-btn">👤 Ver mis cursos</Link></div>}

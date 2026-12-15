@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
+import { BannerCurso } from './BannerCurso';
 import { Caracter } from './Etiqueta';
 
 /** Datos ya listos para mostrar: el servidor calcula etiquetas, lugares y fechas; acá solo se filtra y se dibuja */
@@ -28,6 +29,8 @@ export type ItemCartelera = {
   /** Todavía no empezó */
   proximo: boolean;
   cierra: boolean;
+  /** Flyer / banner promocional (URL pública); si no hay, se genera la cabecera institucional */
+  banner?: string | null;
 };
 
 type Filtro = 'todos' | 'abiertos' | 'obligatorios' | 'proximos';
@@ -67,6 +70,9 @@ function Tarjeta({ c }: { c: ItemCartelera }) {
     <article className={`cz-card ${clase}`}>
       <div className="cz-fecha">{c.dia ? <><b>{c.dia}</b><span>{c.mes}</span></> : <span>s/f</span>}</div>
       <div>
+        <Link href={`/curso/${c.id}`} aria-label={`Ver ${c.nombre}`} tabIndex={-1}>
+          <BannerCurso banner={c.banner} nombre={c.nombre} escuela={c.escuela} area={c.area} tipo={c.tipo} caracter={c.caracter} rango={c.rango} horas={c.horas} variante="tarjeta" />
+        </Link>
         <div className="cz-badges">
           <Caracter valor={c.caracter} />
           <span className={`etiqueta ${c.etiqueta.clase}`}>{c.etiqueta.texto}</span>
