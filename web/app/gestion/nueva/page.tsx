@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation';
 import { FormCurso } from '@/components/FormCurso';
 import { cicloActual } from '@/lib/catalogos';
 import { db, dependencias, sesion } from '@/lib/datos';
+import { tiposCurso } from '@/lib/tipos';
 import { guardarCurso } from '../acciones';
 
 export const dynamic = 'force-dynamic';
@@ -31,6 +32,7 @@ export default async function Nueva({ searchParams }: { searchParams: Promise<{ 
       <FormCurso
         inicial={{ ciclo, escuela: destino || s.mia, organiza: s.mia }}
         organizadores={deps.filter((d) => d.tipo !== 'dependencia').map((d) => d.nombre)}
+        tipos={await tiposCurso()}
         otros={(otros ?? []) as any[]}
         accion={guardarCurso.bind(null, null)}
         alTerminar="/gestion/curso/{id}?ok=Propuesta%20guardada"

@@ -8,6 +8,7 @@ import { agregarHistorial, auditar, curso, db, puedeGestionar, sesion } from '@/
 import { hoyISO, mensajeError, sumarDias } from '@/lib/formato';
 import { type LinkCarga, mensajeLinkCarga, refToken, tokenValido } from '@/lib/links';
 import { enviarEmail, mensajes } from '@/lib/notif';
+import { resolverTipo } from '@/lib/tipos';
 import { fichaCompleta } from '@/lib/validar';
 
 const t = (f: FormData, k: string) => String(f.get(k) ?? '').trim();
@@ -24,6 +25,11 @@ export async function guardarCurso(id: string | null, datos: Curso, enviar: bool
   CAMPOS.forEach((k) => { const v = (datos as any)[k]; fila[k] = v === '' ? null : v; });
   fila.docentes = (datos.docentes ?? []).filter((d) => d.nombre?.trim());
   if (fila.caracter !== 'Voluntario') { fila.inscripcion_desde = null; fila.inscripcion_hasta = null; }
+  // Tipo de capacitación: si es nuevo («+ Otro tipo») queda registrado para todos los próximos formularios, sin duplicar
+  const rt = await resolverTipo(fila.tipo, quien(s));
+  if (!rt.ok) return { ok: false, error: rt.error ?? 'El tipo de capacitación no es válido.' };
+  fila.tipo = rt.tipo || null;
+  if (rt.nuevo) await auditar(quien(s), 'tipo de capacitación · alta', rt.tipo, { entidad: 'tipo_capacitacion', datos: { nombre: rt.tipo, origen: 'formulario' } });
   if (enviar) {
     const { errores } = fichaCompleta(fila as Curso);
     if (errores.length) return { ok: false, error: errores.join(' ') };

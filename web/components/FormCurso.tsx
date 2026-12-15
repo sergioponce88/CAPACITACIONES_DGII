@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import {
   AREAS, CARACTER, CARACTER_AYUDA, type Curso, type Docente, EVAL_SUGERIDA, GRUPOS, GRUPOS_POR_PUBLICO, HORAS_MINIMAS,
-  MAX_HS_DIA_HABIL, MAX_HS_DIA_INTERNADO, MODALIDADES, PROMOCION, TIPOS_CURSO,
+  MAX_HS_DIA_HABIL, MAX_HS_DIA_INTERNADO, MODALIDADES, PROMOCION, TIPO_MAX, TIPOS_CURSO, claveTipo, errorTipo, normalizarTipo,
 } from '@/lib/catalogos';
 import {
   cargaDiaria, cruces, diasCorridos, diasHabiles, fichaCompleta, pasoBasico, pasoContenidos, pasoDestinatarios, pasoDocentes, pasoFechas,
@@ -62,6 +62,8 @@ type Props = {
   destinoEnvio?: string;
   /** Quién la presenta (aparece en la ficha) */
   solicitante?: string;
+  /** Tipos de capacitación activos (vienen de la base); sin esto se usa el catálogo fijo */
+  tipos?: string[];
 };
 
 function Campo({ etiqueta, ayuda, ejemplo, children }: { etiqueta: string; ayuda?: string; ejemplo?: string; children: React.ReactNode }) {
@@ -168,7 +170,7 @@ function FichaOficial({ c, hd, dias, para, quien, alEditar }: { c: Datos; hd: nu
 
 export function FormCurso({
   inicial, organizadores, otros = [], accion, textoEnvio = 'Enviar a D.G.I.I.', permitirBorrador = true, alTerminar,
-  gruposPermitidos, destinoEnvio = '', solicitante = '',
+  gruposPermitidos, destinoEnvio = '', solicitante = '', tipos,
 }: Props) {
   const base = useMemo<Datos>(() => ({
     caracter: 'Voluntario', modalidad: 'Presencial', cupo: 30, horas: 20, internado: false, destinatarios: [],
@@ -183,6 +185,8 @@ export function FormCurso({
   const [confirmo, setConfirmo] = useState(false);
   const [verCiclo, setVerCiclo] = useState(!inicial.ciclo);
   const [afinar, setAfinar] = useState(false);
+  const [listaTipos, setListaTipos] = useState<string[]>(() => (tipos?.length ? tipos : [...TIPOS_CURSO]));
+  const [otroTipo, setOtroTipo] = useState(false);
   const [borrador, setBorrador] = useState<{ c: Datos; paso: number; orgOtro: boolean; ts: number } | null>(null);
   const [guardado, setGuardado] = useState('');
   const listo = useRef(false);
@@ -215,6 +219,7 @@ export function FormCurso({
     if (!borrador) return;
     setC({ ...base, ...borrador.c, id: inicial.id });
     setOrgOtro(borrador.orgOtro);
+    setOtroTipo(!!borrador.c.tipo && !listaTipos.some((t) => claveTipo(t) === claveTipo(borrador.c.tipo ?? '')));
     setPaso(Math.min(borrador.paso, N));
     setBorrador(null);
   };
@@ -242,7 +247,12 @@ export function FormCurso({
       default: return [];
     }
   };
-  const pendientes = paso < N ? faltan(paso) : [];
+  // Tipo nuevo escrito a mano: avisa antes de seguir si el nombre no sirve
+  const nuevoTipo = otroTipo ? normalizarTipo(c.tipo ?? '') : '';
+  const tipoExistente = nuevoTipo ? listaTipos.find((t) => claveTipo(t) === claveTipo(nuevoTipo)) : undefined;
+  const errorOtro = otroTipo && nuevoTipo && !tipoExistente ? errorTipo(nuevoTipo) : null;
+  const extraTipo = paso === 0 ? [...(errorOtro ? [errorOtro] : []), ...(tipoExistente ? [`Tocá «Elegir ${tipoExistente}»: ese tipo ya existe.`] : [])] : [];
+  const pendientes = paso < N ? [...faltan(paso), ...extraTipo] : [];
 
   const ir = (n: number) => {
     setErrores([]);
@@ -254,6 +264,11 @@ export function FormCurso({
     const r = await accion(c as Curso, enviar);
     if (r.ok) {
       borrarBorrador();
+      // Si era un tipo nuevo, ya queda en las tarjetas para el próximo curso que cargue en esta misma pantalla
+      if (otroTipo && c.tipo) {
+        const n = normalizarTipo(c.tipo);
+        setListaTipos((l) => (l.some((t) => claveTipo(t) === claveTipo(n)) ? l : [...l, n]));
+      }
       setHecho({ r, c });
       if (alTerminar) window.location.href = alTerminar.replace('{id}', r.id ?? '');
     } else setErrores([r.error ?? 'No se pudo guardar.']);
@@ -269,7 +284,7 @@ export function FormCurso({
           <div className="g-nav">
             <span />
             <button type="button" className="g-btn primario" onClick={() => {
-              setHecho(null); setPaso(0); setConfirmo(false); setOrgOtro(false);
+              setHecho(null); setPaso(0); setConfirmo(false); setOrgOtro(false); setOtroTipo(false);
               setC({ ...base, id: undefined, nombre: '', edicion: '', fecha_inicio: '', fecha_fin: '', horario: '', lugar: '', objetivos: '', contenidos: '', docentes: [{ nombre: '', titulo: '', organismo: '', contacto: '' }] });
               window.scrollTo({ top: 0 });
             }}>➕ Cargar otro curso</button>
@@ -326,9 +341,33 @@ export function FormCurso({
             </Campo>
             <Campo etiqueta="Tipo de capacitación" ayuda="Tocá la opción que mejor lo describe.">
               <div className="g-opciones">
-                {TIPOS_CURSO.map((x) => <button type="button" key={x} className={`g-op chica ${c.tipo === x ? 'activa' : ''}`} onClick={() => poner('tipo', x)}>{x}</button>)}
+                {listaTipos.map((x) => (
+                  <button type="button" key={x} className={`g-op chica ${!otroTipo && c.tipo === x ? 'activa' : ''}`}
+                    onClick={() => { setOtroTipo(false); poner('tipo', x); }}>{x}</button>
+                ))}
+                <button type="button" className={`g-op chica g-op-nuevo ${otroTipo ? 'activa' : ''}`}
+                  onClick={() => { if (!otroTipo) { setOtroTipo(true); poner('tipo', ''); } }} aria-expanded={otroTipo}>
+                  ＋ Otro tipo (agregar nuevo)
+                </button>
               </div>
             </Campo>
+            {otroTipo && (
+              <div className="g-nuevo-tipo">
+                <Campo etiqueta="Nombre del nuevo tipo" ayuda="Escribilo como querés que figure. Si lo cargan en mayúsculas o minúsculas, el sistema lo deja prolijo. Si ya existe, usa el que está." ejemplo="Jornada, Conversatorio, Diplomatura...">
+                  <input value={c.tipo ?? ''} onChange={(e) => poner('tipo', e.target.value)} maxLength={TIPO_MAX} autoFocus placeholder="Ej.: Conversatorio" />
+                </Campo>
+                {errorOtro && <Alerta nivel="rojo">{errorOtro}</Alerta>}
+                {tipoExistente && (
+                  <Alerta nivel="info">
+                    Ya existe el tipo <b>«{tipoExistente}»</b>: se va a usar ese, no se crea uno repetido.{' '}
+                    <button type="button" className="g-link" onClick={() => { setOtroTipo(false); poner('tipo', tipoExistente); }}>Elegir «{tipoExistente}»</button>
+                  </Alerta>
+                )}
+                {nuevoTipo && !tipoExistente && !errorOtro && (
+                  <Alerta nivel="ok">Se agregará como <b>«{nuevoTipo}»</b> al enviar la propuesta y quedará disponible para todos los próximos formularios.</Alerta>
+                )}
+              </div>
+            )}
             <Campo etiqueta="Carácter">
               <div className="g-opciones">
                 {CARACTER.map((x) => (

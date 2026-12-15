@@ -6,6 +6,7 @@ import { destinatariosDe, JERARQUIAS } from '@/lib/catalogos';
 import { auditar, db, dependencias } from '@/lib/datos';
 import { fecha } from '@/lib/formato';
 import { type LinkCarga, referente, refToken, tokenValido, vaDirectoADGII, vigente } from '@/lib/links';
+import { tiposCurso } from '@/lib/tipos';
 import { enviarPorLink } from '../../acciones';
 import { acreditarse, consultarEfectivoLink, ingresarEnLink, salirDelLink } from './acciones';
 
@@ -126,6 +127,7 @@ export default async function CargaPorLink({ params }: { params: Promise<{ token
       <FormCurso
         inicial={{ ciclo: l.ciclo, organiza: l.destino, propone: l.destino, escuela: l.escuela, destinatarios: destinatariosDe(l.publico) }}
         organizadores={deps.map((d) => d.nombre)}
+        tipos={await tiposCurso()}
         accion={enviarPorLink.bind(null, token)}
         textoEnvio={directo ? 'Enviar a D.G.I.I.' : `Enviar a ${l.escuela} para su aval`}
         permitirBorrador={false}

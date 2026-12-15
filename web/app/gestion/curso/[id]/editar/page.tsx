@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import { FormCurso } from '@/components/FormCurso';
 import { EDITABLES } from '@/lib/catalogos';
 import { curso, db, dependencias, sesion } from '@/lib/datos';
+import { tiposCurso } from '@/lib/tipos';
 import { guardarCurso } from '../../../acciones';
 
 export const dynamic = 'force-dynamic';
@@ -23,6 +24,7 @@ export default async function Editar({ params }: { params: Promise<{ id: string 
       <FormCurso
         inicial={c}
         organizadores={deps.filter((d) => d.tipo !== 'dependencia').map((d) => d.nombre)}
+        tipos={await tiposCurso(c.tipo)}
         otros={(otros ?? []) as any[]}
         accion={guardarCurso.bind(null, id)}
         textoEnvio={reenvia ? 'Enviar a D.G.I.I.' : 'Guardar cambios'}

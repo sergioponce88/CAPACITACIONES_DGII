@@ -1,10 +1,10 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Copiar } from '@/components/Copiar';
-import { TarjetaCurso } from '@/components/TarjetaCurso';
+import { Caracter } from '@/components/Etiqueta';
 import { EN_CARTELERA } from '@/lib/catalogos';
 import { curso, ocupacion } from '@/lib/datos';
-import { hoyISO } from '@/lib/formato';
+import { fecha, hoyISO } from '@/lib/formato';
 import { linkWhatsapp, mensajes } from '@/lib/notif';
 import { etiquetaCartelera } from '@/lib/validar';
 import { Inscribir } from './Inscribir';
@@ -16,30 +16,78 @@ export default async function DetalleCurso({ params }: { params: Promise<{ id: s
   const c = await curso(id);
   if (!c || ![...EN_CARTELERA, 'FINALIZADO'].includes(c.estado)) notFound();
   const e = etiquetaCartelera(c, hoyISO());
+  const voluntario = c.caracter === 'Voluntario';
   const libres = Math.max(0, c.cupo - ((await ocupacion([id]))[id]?.ocupados ?? 0));
   const difusion = mensajes.difusion(c);
+  const abierta = voluntario && e.abierta;
+  const docentes = (c.docentes ?? []).filter((d) => d.nombre?.trim());
+  const claseLugares = libres === 0 ? 'cero' : libres <= Math.max(3, Math.round(c.cupo * 0.15)) ? 'poco' : 'ok';
 
   return (
     <>
-      <Link href="/" className="tenue">← Volver a la cartelera</Link>
-      <div style={{ marginTop: 10 }}>
-        <TarjetaCurso c={c} etiqueta={<span className={`etiqueta ${e.clase}`}>{e.texto}</span>}
-          extra={c.caracter === 'Voluntario' ? <>🪑 {libres} lugares disponibles</> : null} />
-      </div>
-      <div className="grilla g2" style={{ marginTop: 14 }}>
-        <div className="panel">
-          {c.difusion && <p>{c.difusion}</p>}
-          <div className="sub-titulo">Objetivo</div><p>{c.objetivos}</p>
-          <div className="sub-titulo">Contenidos</div><p style={{ whiteSpace: 'pre-wrap' }}>{c.contenidos}</p>
-          {c.requisitos && <><div className="sub-titulo">Requisitos</div><p>{c.requisitos}</p></>}
-          <div className="sub-titulo">Lugar y organización</div>
-          <p>{c.lugar || c.modalidad} · Organiza: {c.organiza}</p>
-          {!!c.docentes?.length && <><div className="sub-titulo">Docentes</div><p>{c.docentes.map((d) => d.nombre).join(' · ')}</p></>}
+      <nav className="cz-migas" aria-label="Accesos">
+        <Link href="/">← Cartelera</Link>
+        <Link href="/mis-cursos">👤 Mis cursos</Link>
+        <Link href="/calendario">📅 Calendario</Link>
+      </nav>
+
+      <section className={`cz-ficha-cab ${abierta ? 'abierta' : ''}`}>
+        <div className="cz-badges">
+          <Caracter valor={c.caracter} />
+          <span className={`etiqueta ${e.clase}`}>{e.texto}</span>
+          {c.modalidad && <span className="etiqueta gris">{c.modalidad}</span>}
+          {c.tipo && <span className="etiqueta celeste">{c.tipo}</span>}
+        </div>
+        <h1>{c.nombre}{c.edicion ? ` · ${c.edicion}` : ''}</h1>
+        <p className="cz-escuela">🏫 Dicta: {c.organiza || c.escuela}{c.organiza && c.organiza !== c.escuela ? ` · ${c.escuela}` : ''}</p>
+
+        <div className="cz-hechos">
+          <div className="cz-hecho"><small>📅 Fechas</small><b>{fecha(c.fecha_inicio)} al {fecha(c.fecha_fin)}</b></div>
+          <div className="cz-hecho"><small>🕒 Horario</small><b>{c.horario || 'A confirmar'}</b></div>
+          <div className="cz-hecho"><small>⏱️ Carga horaria</small><b>{Number(c.horas)} hs reloj</b></div>
+          <div className="cz-hecho"><small>📍 Lugar</small><b>{c.lugar || c.modalidad || 'A confirmar'}</b></div>
+          <div className="cz-hecho">
+            <small>🪑 Lugares</small>
+            {voluntario
+              ? <b className={`cz-lugares ${claseLugares}`}>{libres === 0 ? 'Cupo completo' : `${libres} de ${c.cupo} disponibles`}</b>
+              : <b>Por designación · cupo {c.cupo}</b>}
+          </div>
+          {voluntario && c.inscripcion_hasta
+            ? <div className="cz-hecho"><small>✍️ Inscripción hasta</small><b>{fecha(c.inscripcion_hasta)}</b></div>
+            : <div className="cz-hecho"><small>👥 Destinatarios</small><b>{c.destinatarios.join(', ') || 'Todo el personal'}</b></div>}
+          {voluntario && c.inscripcion_hasta && <div className="cz-hecho ancho"><small>👥 Destinatarios</small><b>{c.destinatarios.join(', ') || 'Todo el personal'}</b></div>}
+        </div>
+
+        {abierta && (
+          <a href="#inscripcion" className="cz-btn primario grande">{libres === 0 ? '📝 Anotarme en lista de espera' : '✍️ Quiero inscribirme'}</a>
+        )}
+      </section>
+
+      <div className="grilla g2" style={{ marginTop: 14, alignItems: 'start' }}>
+        <div className="panel cz-seccion">
+          {c.difusion && <p><b>{c.difusion}</b></p>}
+          {c.objetivos && <><h2>Objetivo</h2><p>{c.objetivos}</p></>}
+          {c.contenidos && <><h2>Contenidos</h2><p style={{ whiteSpace: 'pre-wrap' }}>{c.contenidos}</p></>}
+          {c.requisitos && <><h2>Requisitos</h2><p>{c.requisitos}</p></>}
+          {c.certifica && <><h2>Certificación</h2><p>{c.certifica}</p></>}
+          {!!docentes.length && (
+            <>
+              <h2>Docentes</h2>
+              <ul className="cz-docentes">
+                {docentes.map((d, i) => (
+                  <li key={i}>{d.nombre}{(d.titulo || d.organismo) && <small>{[d.titulo, d.organismo].filter(Boolean).join(' · ')}</small>}</li>
+                ))}
+              </ul>
+            </>
+          )}
         </div>
         <div>
-          {e.abierta ? <Inscribir cursoId={id} />
-            : <div className="panel"><b>{e.texto}</b><p className="tenue">
-              {c.caracter === 'Obligatorio' ? 'Este curso es obligatorio: el personal lo designa la escuela o su dependencia.' : 'La inscripción no está abierta en este momento.'}</p></div>}
+          <div id="inscripcion" style={{ scrollMarginTop: 14 }}>
+            {abierta ? <Inscribir cursoId={id} />
+              : <div className="panel"><b>{e.texto}</b><p className="tenue">
+                {c.caracter === 'Obligatorio' ? 'Este curso es obligatorio: el personal lo designa la escuela o su dependencia.' : 'La inscripción no está abierta en este momento.'}</p>
+                <Link href="/mis-cursos" className="cz-btn">👤 Ver mis cursos</Link></div>}
+          </div>
           <div className="panel">
             <div className="sub-titulo">Difundir</div>
             <p className="tenue" style={{ whiteSpace: 'pre-wrap' }}>{difusion}</p>
@@ -50,6 +98,12 @@ export default async function DetalleCurso({ params }: { params: Promise<{ id: s
           </div>
         </div>
       </div>
+
+      {abierta && (
+        <div className="cz-cta-fija">
+          <a href="#inscripcion" className="cz-btn primario grande">{libres === 0 ? '📝 Lista de espera' : '✍️ Quiero inscribirme'}</a>
+        </div>
+      )}
     </>
   );
 }

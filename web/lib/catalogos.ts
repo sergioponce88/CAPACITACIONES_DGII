@@ -48,6 +48,36 @@ export const TIPOS_CURSO = [
   'Especialidad (Unidad Especial)', 'Diplomatura / trayecto acreditado', 'Externo (otra provincia u organismo)',
 ];
 export const PROMOCION = TIPOS_CURSO[0];
+
+/** Clave para comparar tipos sin duplicar: minúsculas, sin tildes y con espacios simples (igual que la columna «clave» de la base) */
+export const claveTipo = (v: string) =>
+  String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+const CONECTORES = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'y', 'e', 'en', 'a', 'al', 'para', 'por', 'con', 'o', 'u']);
+export const TIPO_MAX = 60;
+
+/**
+ * Deja el nombre de un tipo prolijo: espacios simples y mayúscula inicial.
+ * Si lo escribieron todo en mayúsculas o todo en minúsculas, pone mayúscula en cada palabra (menos conectores: «de», «y», «en»…);
+ * si ya tiene mayúsculas mezcladas (siglas, nombres propios) las respeta y solo asegura la primera letra.
+ */
+export function normalizarTipo(v: string) {
+  const t = String(v ?? '').replace(/\s+/g, ' ').trim();
+  if (!t) return '';
+  const letras = t.replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/g, '');
+  const mezcla = letras !== letras.toUpperCase() && letras !== letras.toLowerCase();
+  if (mezcla) return t.charAt(0).toUpperCase() + t.slice(1);
+  return t.toLowerCase().split(' ').map((p, i) => (i > 0 && CONECTORES.has(p) ? p : p.charAt(0).toUpperCase() + p.slice(1))).join(' ');
+}
+
+/** Mensaje de error si el texto no sirve como nombre de tipo (null si está bien) */
+export function errorTipo(v: string) {
+  const t = String(v ?? '').trim();
+  if (t.length < 3) return 'El nombre del tipo debe tener al menos 3 letras.';
+  if (t.length > TIPO_MAX) return `El nombre del tipo no puede superar los ${TIPO_MAX} caracteres.`;
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} /().,'"-]*$/u.test(t)) return 'El tipo solo puede llevar letras, números, espacios y / ( ) . , - ';
+  return null;
+}
 export const MODALIDADES = ['Presencial', 'Virtual sincrónica', 'Virtual asincrónica', 'Semipresencial'];
 export const AREAS = [
   'Jurídico-procesal y sumarial', 'Operativa y táctica', 'Tiro y uso racional de la fuerza', 'Investigación criminal',

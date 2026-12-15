@@ -1,73 +1,65 @@
 import Link from 'next/link';
-import { TarjetaCurso } from '@/components/TarjetaCurso';
-import { AREAS, type Curso, EN_CARTELERA } from '@/lib/catalogos';
+import { CarteleraPublica, type ItemCartelera } from '@/components/CarteleraPublica';
+import { AVISO_CIERRE_DIAS, type Curso, EN_CARTELERA } from '@/lib/catalogos';
 import { db, ocupacion } from '@/lib/datos';
-import { fecha, hoyISO } from '@/lib/formato';
+import { fecha, hoyISO, MESES_CORTOS } from '@/lib/formato';
 import { etiquetaCartelera } from '@/lib/validar';
 
 export const dynamic = 'force-dynamic';
 
-type Filtros = { escuela?: string; caracter?: string; area?: string; q?: string };
+type Filtros = { q?: string; f?: string; escuela?: string; area?: string; caracter?: string };
 
 export default async function Cartelera({ searchParams }: { searchParams: Promise<Filtros> }) {
-  const f = await searchParams;
+  const p = await searchParams;
   const hoy = hoyISO();
   const { data } = await db().from('cursos').select('*').in('estado', EN_CARTELERA).gte('fecha_fin', hoy).order('fecha_inicio');
   const todos = (data ?? []) as (Curso & { id: string; estado: string })[];
-  const escuelas = [...new Set(todos.map((c) => c.escuela))].sort();
-  const cursos = todos.filter((c) =>
-    (!f.escuela || c.escuela === f.escuela) && (!f.caracter || c.caracter === f.caracter) &&
-    (!f.area || c.area === f.area) && (!f.q || c.nombre.toLowerCase().includes(f.q.toLowerCase())));
-  const ocup = await ocupacion(cursos.map((c) => c.id));
-  const abiertos = todos.filter((c) => etiquetaCartelera(c, hoy).abierta).length;
+  const ocup = await ocupacion(todos.map((c) => c.id));
+
+  const items: ItemCartelera[] = todos.map((c) => {
+    const e = etiquetaCartelera(c, hoy);
+    const d = c.fecha_inicio ? new Date(c.fecha_inicio + 'T12:00:00') : null;
+    const voluntario = c.caracter === 'Voluntario';
+    return {
+      id: c.id, nombre: c.nombre, edicion: c.edicion ?? null, escuela: c.escuela, caracter: c.caracter,
+      modalidad: c.modalidad ?? null, area: c.area ?? null, tipo: c.tipo ?? null, lugar: c.lugar ?? '',
+      dia: d ? String(d.getDate()) : '', mes: d ? MESES_CORTOS[d.getMonth()] : '',
+      rango: `${fecha(c.fecha_inicio)} al ${fecha(c.fecha_fin)}`,
+      horario: c.horario ?? '', horas: Number(c.horas),
+      etiqueta: e,
+      libres: voluntario ? Math.max(0, c.cupo - (ocup[c.id]?.ocupados ?? 0)) : null,
+      cupo: c.cupo,
+      hasta: voluntario && c.inscripcion_hasta ? fecha(c.inscripcion_hasta) : '',
+      proximo: !!c.fecha_inicio && c.fecha_inicio > hoy,
+      cierra: e.clase === 'rojo' && e.abierta,
+    };
+  });
+
+  const abiertos = items.filter((c) => c.caracter === 'Voluntario' && c.etiqueta.abierta).length;
   const mes = hoy.slice(0, 7);
   const esteMes = todos.filter((c) => (c.fecha_inicio ?? '').startsWith(mes)).length;
+  const cierran = items.filter((c) => c.cierra).length;
+  // Enlaces viejos con ?caracter=Obligatorio siguen funcionando
+  const f = p.f ?? (p.caracter === 'Obligatorio' ? 'obligatorios' : undefined);
 
   return (
     <>
-      <div className="heroe">
+      <section className="cz-heroe">
         <h1>Cartelera de capacitaciones</h1>
-        <p>Próximos cursos de las escuelas de la D.G.I.I. Los voluntarios se inscriben acá con legajo y DNI; los obligatorios se cubren por designación.</p>
-      </div>
-      <div className="grilla g3" style={{ marginBottom: 14 }}>
-        <div className="kpi"><span>Cursos publicados</span><b>{todos.length}</b></div>
-        <div className="kpi"><span>Con inscripción abierta</span><b>{abiertos}</b></div>
-        <div className="kpi"><span>Empiezan este mes</span><b>{esteMes}</b></div>
-      </div>
-
-      <form className="panel" style={{ marginBottom: 14 }}>
-        <div className="fila">
-          <input name="q" placeholder="Buscar por nombre…" defaultValue={f.q ?? ''} />
-          <select name="escuela" defaultValue={f.escuela ?? ''}>
-            <option value="">Todas las escuelas</option>
-            {escuelas.map((e) => <option key={e}>{e}</option>)}
-          </select>
-          <select name="caracter" defaultValue={f.caracter ?? ''}>
-            <option value="">Obligatorios y voluntarios</option>
-            <option>Voluntario</option>
-            <option>Obligatorio</option>
-          </select>
-          <select name="area" defaultValue={f.area ?? ''}>
-            <option value="">Todas las áreas</option>
-            {AREAS.map((a) => <option key={a}>{a}</option>)}
-          </select>
-          <button className="btn primario" style={{ flex: 'none' }}>Filtrar</button>
+        <p>Elegí un curso, inscribite con tu legajo y DNI y seguí tu inscripción desde el celular.</p>
+        <div className="cz-accesos">
+          <Link href="/mis-cursos" className="cz-acceso"><span className="ico">👤</span><b>Mis cursos</b><small>Mi estado y mis notas</small></Link>
+          <Link href="/calendario" className="cz-acceso"><span className="ico">📅</span><b>Calendario</b><small>Todo el año</small></Link>
         </div>
-      </form>
+        <div className="cz-stats">
+          <span><b>{items.length}</b> publicados</span>
+          <span><b>{abiertos}</b> con inscripción abierta</span>
+          <span><b>{esteMes}</b> empiezan este mes</span>
+          {cierran > 0 && <span>⏰ <b>{cierran}</b> cierran en {AVISO_CIERRE_DIAS} días o menos</span>}
+        </div>
+      </section>
 
-      {!cursos.length && <div className="panel vacio">No hay cursos publicados con esos filtros.</div>}
-      {cursos.map((c) => {
-        const e = etiquetaCartelera(c, hoy);
-        const libres = Math.max(0, c.cupo - (ocup[c.id]?.ocupados ?? 0));
-        return (
-          <TarjetaCurso key={c.id} c={c} etiqueta={<span className={`etiqueta ${e.clase}`}>{e.texto}</span>}
-            extra={c.caracter === 'Voluntario' ? <>🪑 {libres} lugares · inscripción hasta el {fecha(c.inscripcion_hasta)}</> : null}>
-            <Link href={`/curso/${c.id}`} className={`btn chico ${e.abierta ? 'primario' : ''}`} style={{ flex: 'none' }}>
-              {e.abierta ? 'Ver e inscribirme' : 'Ver detalle'}
-            </Link>
-          </TarjetaCurso>
-        );
-      })}
+      <CarteleraPublica items={items} inicial={{ q: p.q, f, escuela: p.escuela, area: p.area }} />
     </>
   );
 }

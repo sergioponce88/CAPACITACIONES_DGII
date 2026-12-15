@@ -7,6 +7,7 @@ import { auditar, db } from '@/lib/datos';
 import { hoyISO, limpiarDoc } from '@/lib/formato';
 import { type LinkCarga, refToken, tokenValido, vaDirectoADGII, vigente } from '@/lib/links';
 import { enviarEmail, linkWhatsapp, mensajes } from '@/lib/notif';
+import { resolverTipo } from '@/lib/tipos';
 import { fichaCompleta, puedeInscribirse } from '@/lib/validar';
 
 /** Legajo y DNI deben coincidir con un efectivo en actividad */
@@ -77,6 +78,12 @@ export async function enviarPorLink(token: string, datos: Curso) {
   fila.docentes = (datos?.docentes ?? []).filter((d) => d?.nombre?.trim());
   if (fila.caracter !== 'Voluntario') { fila.inscripcion_desde = null; fila.inscripcion_hasta = null; }
   Object.assign(fila, { ciclo: l.ciclo, propone: l.destino, escuela: l.escuela, organiza: fila.organiza || l.destino });
+  // Tipo de capacitación: si es nuevo («+ Otro tipo») queda registrado para todos los próximos formularios, sin duplicar
+  const persona0 = `${s.grado} ${s.apellido} (${s.legajo})`.trim();
+  const rt = await resolverTipo(fila.tipo, `link: ${l.destino} · ${persona0}`);
+  if (!rt.ok) return { ok: false, error: rt.error ?? 'El tipo de capacitación no es válido.' };
+  fila.tipo = rt.tipo || null;
+  if (rt.nuevo) await auditar(`link: ${l.destino} · ${persona0}`, 'tipo de capacitación · alta', rt.tipo, { entidad: 'tipo_capacitacion', datos: { nombre: rt.tipo, origen: 'link', link: refToken(l.token) } });
   const { errores } = fichaCompleta(fila as Curso);
   if (errores.length) return { ok: false, error: errores.join(' ') };
 

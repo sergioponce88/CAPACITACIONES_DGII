@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
+import { claveTipo, errorTipo, normalizarTipo } from '@/lib/catalogos';
 import { auditar, db, sesion } from '@/lib/datos';
 import { legajoAEmail, limpiarDoc, mensajeError } from '@/lib/formato';
 
@@ -25,6 +26,45 @@ export async function guardarDependencia(form: FormData) {
   await auditar(s.legajo, 'dependencia', fila.nombre);
   revalidatePath('/gestion');
   volver('dependencias', `Guardada: ${fila.nombre}.`);
+}
+
+/** Tipos de capacitación: D.G.I.I. renombra, activa/desactiva o agrega (los referentes también los suman desde el formulario) */
+export async function guardarTipo(form: FormData) {
+  const s = await sesion();
+  if (!s.esGestion) volver('tipos', 'Sin permiso.', false);
+  const id = Number(t(form, 'id')) || 0;
+  const nombre = normalizarTipo(t(form, 'nombre'));
+  const activo = form.get('activo') === 'on';
+  const err = errorTipo(nombre);
+  if (err) volver('tipos', err, false);
+  const clave = claveTipo(nombre);
+
+  let dup = db().from('tipos_capacitacion').select('id').eq('clave', clave);
+  if (id) dup = dup.neq('id', id);
+  const { data: repetido, error: e0 } = await dup.maybeSingle();
+  if (e0) volver('tipos', mensajeError(e0), false);
+  if (repetido) volver('tipos', `Ya existe un tipo llamado «${nombre}».`, false);
+
+  if (!id) {
+    const { error } = await db().from('tipos_capacitacion').insert({ nombre, clave, orden: 100, activo: true, creado_por: `${s.grado} ${s.apellido} (${s.legajo})`.trim() });
+    if (error) volver('tipos', mensajeError(error), false);
+    await auditar(s.legajo, 'tipo de capacitación · alta', nombre, { entidad: 'tipo_capacitacion', datos: { nombre, origen: 'configuración' } });
+    revalidatePath('/gestion');
+    volver('tipos', `Tipo agregado: ${nombre}.`);
+  }
+
+  const { data: ant } = await db().from('tipos_capacitacion').select('*').eq('id', id).maybeSingle();
+  if (!ant) volver('tipos', 'El tipo no existe.', false);
+  if (ant!.bloqueado && (nombre !== ant!.nombre || !activo)) volver('tipos', `«${ant!.nombre}» activa reglas propias del sistema (pide promociones): no se renombra ni se desactiva.`, false);
+  const { error } = await db().from('tipos_capacitacion').update({ nombre, clave, activo }).eq('id', id);
+  if (error) volver('tipos', mensajeError(error), false);
+  // Si lo renombraron, los cursos ya cargados pasan a mostrar el nombre nuevo
+  if (nombre !== ant!.nombre) await db().from('cursos').update({ tipo: nombre }).eq('tipo', ant!.nombre);
+  await auditar(s.legajo, 'tipo de capacitación · cambio', `${ant!.nombre} → ${nombre}${activo ? '' : ' (desactivado)'}`, {
+    entidad: 'tipo_capacitacion', entidad_id: String(id), datos: { antes: ant!.nombre, ahora: nombre, activo },
+  });
+  revalidatePath('/gestion');
+  volver('tipos', `Guardado: ${nombre}${activo ? '' : ' (desactivado: ya no aparece en los formularios nuevos)'}.`);
 }
 
 export async function crearUsuario(form: FormData) {

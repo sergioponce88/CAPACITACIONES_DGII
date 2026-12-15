@@ -1,9 +1,9 @@
 import Link from 'next/link';
 import { Mensajes } from '@/components/Mensajes';
-import { ROLES, TIPOS_DEPENDENCIA } from '@/lib/catalogos';
+import { ROLES, TIPO_MAX, TIPOS_DEPENDENCIA } from '@/lib/catalogos';
 import { db, sesion } from '@/lib/datos';
 import { fechaHora } from '@/lib/formato';
-import { crearUsuario, guardarDependencia, modificarUsuario } from './acciones';
+import { crearUsuario, guardarDependencia, guardarTipo, modificarUsuario } from './acciones';
 import { Importador } from './Importador';
 
 export const dynamic = 'force-dynamic';
@@ -14,7 +14,7 @@ export default async function Config({ searchParams }: { searchParams: Promise<{
   if (!s.esGestion) return <div className="aviso error">Solo D.G.I.I. y administradores.</div>;
   const ver = q.ver ?? 'dependencias';
   const { data: deps } = await db().from('dependencias').select('*').order('tipo').order('nombre');
-  const pest = [['dependencias', '🏢 Dependencias'], ['personal', '👮 Base de personal'], ...(s.rol === 'admin' ? [['usuarios', '👤 Usuarios']] : []), ['auditoria', '🧾 Auditoría']];
+  const pest = [['dependencias', '🏢 Dependencias'], ['tipos', '🏷️ Tipos de capacitación'], ['personal', '👮 Base de personal'], ...(s.rol === 'admin' ? [['usuarios', '👤 Usuarios']] : []), ['auditoria', '🧾 Auditoría']];
   return (
     <>
       <div className="cabecera"><div><h1>Configuración</h1></div></div>
@@ -38,12 +38,49 @@ export default async function Config({ searchParams }: { searchParams: Promise<{
         </div>
       )}
 
+      {ver === 'tipos' && <Tipos />}
+
       {ver === 'personal' && <Personal />}
 
       {ver === 'usuarios' && s.rol === 'admin' && <Usuarios deps={deps ?? []} />}
 
       {ver === 'auditoria' && <Auditoria />}
     </>
+  );
+}
+
+async function Tipos() {
+  const { data, error } = await db().from('tipos_capacitacion').select('*').order('orden').order('nombre');
+  if (error) {
+    return (
+      <div className="panel vacio">
+        Falta crear la tabla de tipos de capacitación: corré <b>0005_tipos_capacitacion.sql</b> (carpeta supabase/migrations) en Supabase → SQL Editor.
+        <p className="tenue">{error.message}</p>
+      </div>
+    );
+  }
+  const { data: cs } = await db().from('cursos').select('tipo');
+  const usos: Record<string, number> = {};
+  (cs ?? []).forEach((c: any) => { if (c.tipo) usos[c.tipo] = (usos[c.tipo] ?? 0) + 1; });
+  const filas = [...(data ?? []), { id: 0, nombre: '', activo: true, bloqueado: false, creado_por: null }] as any[];
+  return (
+    <div className="panel">
+      <p className="tenue">
+        Estas son las tarjetas de «Tipo de capacitación» del formulario. Los referentes pueden sumar uno nuevo con «＋ Otro tipo» y queda acá solo.
+        Si lo renombrás, los cursos ya cargados pasan a mostrar el nombre nuevo; si lo desactivás, deja de ofrecerse en los formularios nuevos pero los cursos existentes lo conservan.
+      </p>
+      {filas.map((t) => (
+        <form key={t.id} action={guardarTipo} className="fila" style={{ borderBottom: '1px solid var(--borde)', padding: '6px 0' }}>
+          <input type="hidden" name="id" value={t.id || ''} />
+          <input name="nombre" defaultValue={t.nombre} placeholder={t.id ? '' : '➕ Nuevo tipo (ej.: Conversatorio)'} maxLength={TIPO_MAX} readOnly={t.bloqueado} style={{ flex: 3 }} />
+          {t.id ? <span className="tenue" style={{ flex: 'none', minWidth: 0 }}>{usos[t.nombre] ?? 0} curso(s){t.creado_por && t.creado_por !== 'sistema' ? ` · lo agregó ${t.creado_por}` : ''}</span> : null}
+          {t.bloqueado
+            ? <><input type="hidden" name="activo" value="on" /><span className="etiqueta violeta" style={{ flex: 'none', minWidth: 0 }}>Fijo del sistema</span></>
+            : t.id ? <label className="tenue" style={{ flex: 'none', minWidth: 0 }}><input type="checkbox" name="activo" defaultChecked={t.activo} /> Activo</label> : null}
+          <button className="btn chico" style={{ flex: 'none' }}>{t.id ? 'Guardar' : 'Agregar'}</button>
+        </form>
+      ))}
+    </div>
   );
 }
 
