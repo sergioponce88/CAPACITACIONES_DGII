@@ -24,6 +24,7 @@ export default async function GestionLayout({ children }: { children: React.Reac
     { href: '/gestion/personal', texto: 'Mi personal', ico: '👮', globo: avales ?? 0 },
     ...(puedeChatear(s) ? [{ href: '/gestion/mensajes', texto: 'Mensajes', ico: '💬', globo: noLeidos }] : []),
     ...(s.esGestion ? [{ href: '/gestion/config', texto: 'Configuración', ico: '⚙️' }] : []),
+    { href: '/gestion/ayuda', texto: '¿Cómo hago...?', ico: '💡' },
     { href: '/', texto: 'Ver cursos disponibles', ico: '📢' },
   ];
   const movil = items.filter((i) => ['/gestion', '/gestion/nueva', '/gestion/propuestas', '/gestion/personal', '/gestion/mensajes'].includes(i.href)).slice(0, 5);
