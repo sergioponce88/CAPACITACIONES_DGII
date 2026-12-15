@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { claveTipo, errorTipo, normalizarTipo } from '@/lib/catalogos';
+import { claveTipo, errorTipo, normalizarJerarquia, normalizarTipo } from '@/lib/catalogos';
 import { auditar, db, sesion } from '@/lib/datos';
 import { legajoAEmail, limpiarDoc, mensajeError } from '@/lib/formato';
 
@@ -74,7 +74,7 @@ export async function crearUsuario(form: FormData) {
   const { data, error } = await db().auth.admin.createUser({ email: legajoAEmail(legajo), password: clave, email_confirm: true });
   if (error || !data?.user) volver('usuarios', mensajeError(error), false);
   const { error: e2 } = await db().from('perfiles').insert({
-    id: data!.user!.id, legajo, grado: t(form, 'grado'), apellido: t(form, 'apellido').toUpperCase(), nombre: t(form, 'nombre'),
+    id: data!.user!.id, legajo, grado: normalizarJerarquia(t(form, 'grado')), apellido: t(form, 'apellido').toUpperCase(), nombre: t(form, 'nombre'),
     rol: t(form, 'rol'), dependencia_id: Number(t(form, 'dependencia')) || null, email: t(form, 'email') || null, whatsapp: t(form, 'whatsapp') || null,
   });
   if (e2) { await db().auth.admin.deleteUser(data!.user!.id); volver('usuarios', mensajeError(e2), false); }
@@ -87,6 +87,7 @@ export async function modificarUsuario(form: FormData) {
   const id = t(form, 'id');
   const { error } = await db().from('perfiles').update({
     rol: t(form, 'rol'), dependencia_id: Number(t(form, 'dependencia')) || null, activo: form.get('activo') === 'on',
+    ...(form.has('grado') ? { grado: normalizarJerarquia(t(form, 'grado')) } : {}),
   }).eq('id', id);
   if (error) volver('usuarios', mensajeError(error), false);
   if (t(form, 'clave')) {
@@ -103,7 +104,7 @@ export async function importarPersonal(filas: Record<string, string>[], marcarIn
   if (!s.esGestion) return { ok: false, error: 'Sin permiso.' };
   const limpio = filas.map((r) => ({
     legajo: limpiarDoc(r.legajo), dni: limpiarDoc(r.dni), apellido: String(r.apellido ?? '').trim().toUpperCase() || null,
-    nombre: String(r.nombre ?? '').trim() || null, jerarquia: String(r.jerarquia ?? '').trim() || null, escalafon: String(r.escalafon ?? '').trim() || null,
+    nombre: String(r.nombre ?? '').trim() || null, jerarquia: normalizarJerarquia(String(r.jerarquia ?? '')) || null, escalafon: String(r.escalafon ?? '').trim() || null,
     dependencia: String(r.dependencia ?? '').trim() || null, promocion: limpiarDoc(r.promocion).slice(0, 4) || null,
     email: String(r.email ?? '').trim().toLowerCase() || null, celular: String(r.celular ?? '').replace(/[^\d]/g, '') || null,
     activo: true, actualizado: new Date().toISOString(),

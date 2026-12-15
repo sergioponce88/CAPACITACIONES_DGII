@@ -267,6 +267,44 @@ async function consultaProvisoria(legajo: string, dni: string): Promise<Respuest
   return { provisoria: true, persona: `${a.jerarquia ?? ''} ${a.apellido ?? ''}, ${a.nombre ?? ''}`.trim(), dependencia: a.dependencia ?? '', lista: (data ?? []) as any[], abiertos: [] };
 }
 
+/**
+ * Notificación obligatoria por promoción: el efectivo designado en un curso obligatorio confirma desde «Mis cursos» que se dio por notificado.
+ * Se valida con DNI + legajo (igual que la consulta) y se registra la fecha y hora exactas; una vez notificado no se vuelve a sobrescribir.
+ */
+export async function confirmarNotificacion(inscripcionId: string, dni: string, legajo: string): Promise<{ ok: boolean; mensaje: string; notificado_at?: string }> {
+  const dn = limpiarDoc(dni), lg = limpiarDoc(legajo);
+  const v = await validarPadron(lg, dn);
+  if ('error' in v) return { ok: false, mensaje: v.error };
+  if (v.ascenso) return { ok: false, mensaje: 'El legajo no coincide con el que figura en el padrón. Consultá en tu dependencia o en la D.G.I.I.' };
+  const { data: filas } = await db().from('personal').select('legajo').eq('dni', dn);
+  const legajos = [...new Set(((filas ?? []) as any[]).map((x) => String(x.legajo)))];
+
+  const { data: i, error } = await db().from('inscripciones')
+    .select('id, legajo, estado, via, notificado_at, curso_id, curso:cursos(id, nombre, caracter, promociones, fecha_limite_notificacion)')
+    .eq('id', String(inscripcionId ?? '')).maybeSingle();
+  if (error) return { ok: false, mensaje: /notificado_at|fecha_limite/i.test(error.message) ? 'La notificación obligatoria todavía no está habilitada en el sistema. Avisá a la D.G.I.I.' : 'No se pudo registrar tu notificación. Probá de nuevo.' };
+  const ins = i as any;
+  if (!ins || !legajos.includes(String(ins.legajo))) return { ok: false, mensaje: 'No encontramos esa notificación entre tus cursos.' };
+  if (ins.curso?.caracter !== 'Obligatorio') return { ok: false, mensaje: 'Este curso no requiere notificación obligatoria.' };
+  if (['BAJA', 'RECHAZADA', 'PENDIENTE_PADRON'].includes(ins.estado)) return { ok: false, mensaje: 'Esta inscripción no admite notificación.' };
+  if (ins.notificado_at) return { ok: true, mensaje: 'Ya estabas notificado de este curso.', notificado_at: ins.notificado_at };
+
+  const ahora = new Date().toISOString();
+  const { data: upd, error: eUpd } = await db().from('inscripciones')
+    .update({ notificado_at: ahora, notificado_via: 'MIS_CURSOS', actualizado_at: ahora })
+    .eq('id', ins.id).is('notificado_at', null).select('id');
+  if (eUpd) return { ok: false, mensaje: 'No se pudo registrar tu notificación. Probá de nuevo.' };
+  if (!upd?.length) return { ok: true, mensaje: 'Ya estabas notificado de este curso.' }; // otra pestaña lo registró en el mismo instante
+
+  const limite = ins.curso?.fecha_limite_notificacion ?? null;
+  await auditar(`legajo ${ins.legajo}`, 'notificación obligatoria · notificado', `${ins.curso?.nombre ?? ins.curso_id} · ${ahora}${limite ? ` · límite ${limite}` : ''}`, {
+    entidad: 'inscripcion', entidad_id: String(ins.id),
+    datos: { dni: dn, legajo: ins.legajo, curso_id: ins.curso_id, curso: ins.curso?.nombre, promociones: ins.curso?.promociones ?? null, notificado_at: ahora, fecha_limite: limite, via: 'MIS_CURSOS' },
+  });
+  revalidatePath(`/gestion/curso/${ins.curso_id}`);
+  return { ok: true, mensaje: 'Quedaste notificado. Registramos la fecha y hora de tu notificación.', notificado_at: ahora };
+}
+
 export type CursoAbierto = { id: string; nombre: string; fecha_inicio: string; fecha_fin: string; escuela: string; lugar: string | null; modalidad: string | null };
 export type RespuestaMisCursos =
   | { error: string }
@@ -305,9 +343,14 @@ export async function misCursos(dni: string, legajo = '', canal: 'policia' | 'ex
   const p = v.p;
   const { data: filas } = await db().from('personal').select('legajo').eq('dni', dn);
   const legajos = [...new Set(((filas ?? []) as any[]).map((x) => String(x.legajo)))];
-  const { data } = await db().from('inscripciones')
-    .select('id, legajo, estado, nota, motivo, curso_id, curso:cursos(id, nombre, fecha_inicio, fecha_fin, horario, lugar, escuela, modalidad)')
+  // Con el SQL 0012 trae también los datos de notificación obligatoria; si todavía no se corrió, usa la consulta anterior
+  const CURSO = 'id, nombre, fecha_inicio, fecha_fin, horario, lugar, escuela, modalidad';
+  const conNotif: any = await db().from('inscripciones')
+    .select(`id, legajo, estado, nota, motivo, curso_id, via, notificado_at, curso:cursos(${CURSO}, caracter, tipo, promociones, fecha_limite_notificacion)`)
     .in('legajo', legajos).order('creado_at', { ascending: false });
+  const { data } = conNotif.error
+    ? await db().from('inscripciones').select(`id, legajo, estado, nota, motivo, curso_id, curso:cursos(${CURSO})`).in('legajo', legajos).order('creado_at', { ascending: false })
+    : conNotif;
   const lista = (data ?? []) as any[];
 
   // Cursos con inscripción abierta a los que este efectivo puede anotarse (y todavía no está anotado)

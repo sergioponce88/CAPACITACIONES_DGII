@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { Mensajes } from '@/components/Mensajes';
-import { ROLES, TIPO_MAX, TIPOS_DEPENDENCIA } from '@/lib/catalogos';
+import { JERARQUIAS, normalizarJerarquia, ROLES, TIPO_MAX, TIPOS_DEPENDENCIA } from '@/lib/catalogos';
 import { db, sesion } from '@/lib/datos';
 import { fechaHora } from '@/lib/formato';
 import { crearUsuario, guardarDependencia, guardarTipo, modificarUsuario } from './acciones';
@@ -94,6 +94,17 @@ async function Personal() {
   );
 }
 
+/** Jerarquías oficiales de la Policía de Tucumán; si el usuario tenía un texto que no está en la lista, se conserva como opción para no perderlo */
+function OpcionesGrado({ actual = '' }: { actual?: string }) {
+  return (
+    <>
+      <option value="">—</option>
+      {Object.keys(JERARQUIAS).map((j) => <option key={j} value={j}>{j}</option>)}
+      {actual && !(actual in JERARQUIAS) && <option value={actual}>{actual} (revisar)</option>}
+    </>
+  );
+}
+
 async function Usuarios({ deps }: { deps: any[] }) {
   const { data: us } = await db().from('perfiles').select('*, dependencia:dependencias(nombre, sigla)').order('rol').order('apellido');
   const opcDeps = deps.map((d) => <option key={d.id} value={d.id}>{d.sigla || d.nombre}</option>);
@@ -103,7 +114,7 @@ async function Usuarios({ deps }: { deps: any[] }) {
         <div className="sub-titulo">Nuevo usuario</div>
         <div className="fila">
           <div className="campo"><label>Legajo *</label><input name="legajo" required /></div>
-          <div className="campo"><label>Jerarquía</label><input name="grado" /></div>
+          <div className="campo"><label>Jerarquía</label><select name="grado" defaultValue=""><OpcionesGrado /></select></div>
           <div className="campo"><label>Apellido *</label><input name="apellido" required /></div>
           <div className="campo"><label>Nombre</label><input name="nombre" /></div>
         </div>
@@ -119,6 +130,7 @@ async function Usuarios({ deps }: { deps: any[] }) {
           <form key={u.id} action={modificarUsuario} className="fila" style={{ borderBottom: '1px solid var(--borde)', padding: '6px 0' }}>
             <input type="hidden" name="id" value={u.id} />
             <div style={{ flex: 2 }}><b>{u.grado} {u.apellido}</b> <span className="tenue">· leg. {u.legajo}</span></div>
+            <select name="grado" defaultValue={normalizarJerarquia(u.grado)} aria-label="Jerarquía"><OpcionesGrado actual={normalizarJerarquia(u.grado)} /></select>
             <select name="rol" defaultValue={u.rol}>{Object.entries(ROLES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
             <select name="dependencia" defaultValue={u.dependencia_id ?? ''}>{opcDeps}</select>
             <input name="clave" type="password" placeholder="Nueva contraseña" />

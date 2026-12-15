@@ -344,8 +344,38 @@ export async function designar(form: FormData) {
     if (!error) { if (estado === 'CONFIRMADA') { conf++; lugar--; } else espera++; }
   }
   await auditar(quien(s), 'designación', `${c.nombre}: ${conf} confirmados, ${espera} en espera`);
+  // Curso obligatorio: la fecha límite de notificación se fija junto con la designación de la promoción
+  let aviso = '';
+  const limite = t(form, 'fecha_limite');
+  if (limite && c.caracter === 'Obligatorio') {
+    if (!fechaValida(limite) || limite < hoyISO()) aviso = ' La fecha límite de notificación no es válida (debe ser hoy o posterior): no se guardó.';
+    else {
+      const { error: eL } = await db().from('cursos').update({ fecha_limite_notificacion: limite, actualizado_at: new Date().toISOString() }).eq('id', id);
+      if (eL) aviso = ` No se pudo guardar la fecha límite: ${/fecha_limite_notificacion/.test(eL.message) ? 'falta ejecutar el SQL 0012 en Supabase.' : mensajeError(eL)}`;
+      else {
+        await agregarHistorial(id, quien(s), `Fecha límite de notificación: ${limite.split('-').reverse().join('/')}`);
+        await auditar(quien(s), 'notificación obligatoria · fecha límite', `${c.nombre} · ${limite}`, { entidad: 'curso', entidad_id: id, datos: { fecha_limite: limite, promociones: c.promociones ?? null } });
+      }
+    }
+  }
   revalidatePath(`/gestion/curso/${id}`);
-  volver(`/gestion/curso/${id}?ver=inscriptos`, `${conf} confirmado(s)${espera ? ` y ${espera} en lista de espera` : ''}. Notificalos desde «Notificar».`);
+  volver(`/gestion/curso/${id}?ver=inscriptos`, `${conf} confirmado(s)${espera ? ` y ${espera} en lista de espera` : ''}. Notificalos desde «Notificar».${aviso}`, !aviso);
+}
+
+/** Fija, cambia o quita la fecha límite para que la promoción designada se notifique (solo cursos obligatorios) */
+export async function guardarFechaLimiteNotificacion(form: FormData) {
+  const id = t(form, 'curso');
+  const { s, c } = await cursoGestionable(id);
+  const ruta = `/gestion/curso/${id}?ver=${t(form, 'ver') === 'notificar' ? 'notificar' : 'inscriptos'}`;
+  if (c.caracter !== 'Obligatorio') return volver(ruta, 'La notificación obligatoria aplica solo a cursos de carácter Obligatorio.', false);
+  const limite = t(form, 'fecha_limite');
+  if (limite && (!fechaValida(limite) || limite < hoyISO())) return volver(ruta, 'La fecha límite debe ser hoy o una fecha posterior.', false);
+  const { error } = await db().from('cursos').update({ fecha_limite_notificacion: limite || null, actualizado_at: new Date().toISOString() }).eq('id', id);
+  if (error) return volver(ruta, `${/fecha_limite_notificacion/.test(error.message) ? 'Falta ejecutar el SQL 0012 en Supabase.' : mensajeError(error)}`, false);
+  await agregarHistorial(id, quien(s), limite ? `Fecha límite de notificación: ${limite.split('-').reverse().join('/')}` : 'Fecha límite de notificación quitada');
+  await auditar(quien(s), 'notificación obligatoria · fecha límite', `${c.nombre} · ${limite || 'sin fecha'}`, { entidad: 'curso', entidad_id: id, datos: { fecha_limite: limite || null, promociones: c.promociones ?? null } });
+  revalidatePath(`/gestion/curso/${id}`); revalidatePath('/mis-cursos');
+  return volver(ruta, limite ? `Fecha límite de notificación: ${limite.split('-').reverse().join('/')}.` : 'Se quitó la fecha límite de notificación.');
 }
 
 export async function confirmar(form: FormData) {

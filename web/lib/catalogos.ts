@@ -95,13 +95,21 @@ export const GRUPOS = [
 export const JERARQUIAS: Record<string, string> = {
   'Comisario General': 'Oficiales Superiores', 'Comisario Mayor': 'Oficiales Superiores', 'Comisario Inspector': 'Oficiales Superiores',
   'Comisario Principal': 'Oficiales Jefes', 'Comisario': 'Oficiales Jefes', 'Subcomisario': 'Oficiales Jefes',
-  'Oficial Principal': 'Oficiales Subalternos', 'Oficial Inspector': 'Oficiales Subalternos', 'Oficial Subinspector': 'Oficiales Subalternos',
-  'Oficial Ayudante': 'Oficiales Subalternos', 'Oficial Auxiliar': 'Oficiales Subalternos',
+  'Oficial Principal': 'Oficiales Subalternos', 'Oficial Inspector': 'Oficiales Subalternos',
+  'Oficial Ayudante': 'Oficiales Subalternos', 'Oficial Auxiliar': 'Oficiales Subalternos', 'Oficial Subayudante': 'Oficiales Subalternos',
   'Suboficial Mayor': 'Suboficiales', 'Suboficial Principal': 'Suboficiales', 'Sargento Ayudante': 'Suboficiales',
   'Sargento Primero': 'Suboficiales', 'Sargento': 'Suboficiales', 'Cabo Primero': 'Suboficiales', 'Cabo': 'Suboficiales',
   'Agente': 'Agentes', 'Cadete': 'Cadetes / Aspirantes', 'Aspirante': 'Cadetes / Aspirantes', 'Civil': 'Personal civil',
 };
-export const grupoDe = (jerarquia?: string | null) => JERARQUIAS[(jerarquia ?? '').trim()] ?? null;
+/** En la Policía de Tucumán no existe «Oficial Subinspector»: la jerarquía inicial de oficiales es «Oficial Subayudante». Textos viejos o abreviados se corrigen acá. */
+export const ALIAS_JERARQUIA: Record<string, string> = {
+  'oficial subinspector': 'Oficial Subayudante', 'subinspector': 'Oficial Subayudante', 'subayudante': 'Oficial Subayudante',
+};
+export const normalizarJerarquia = (j?: string | null) => {
+  const t = String(j ?? '').replace(/\s+/g, ' ').trim();
+  return ALIAS_JERARQUIA[t.toLowerCase()] ?? t;
+};
+export const grupoDe = (jerarquia?: string | null) => JERARQUIAS[normalizarJerarquia(jerarquia)] ?? null;
 
 export const ESTADOS_CURSO: Record<string, { texto: string; clase: string }> = {
   BORRADOR: { texto: 'Borrador', clase: 'gris' },
