@@ -19,6 +19,10 @@ export default async function Calendario({ searchParams }: { searchParams: Promi
     .in('estado', [...EN_CARTELERA, 'FINALIZADO']).lte('fecha_inicio', fin).gte('fecha_fin', ini).order('fecha_inicio');
   const { data: cierres } = await db().from('cursos').select('id, nombre, inscripcion_hasta').eq('estado', 'PUBLICADO')
     .eq('caracter', 'Voluntario').gte('inscripcion_hasta', ini).lte('inscripcion_hasta', fin);
+  // Reservados en el Calendario Anual (aprobados, aún sin publicar): se ven como «programados», sin inscripción
+  const { data: prog } = await db().from('cursos').select('id, nombre, caracter, fecha_inicio, fecha_fin, estado')
+    .eq('estado', 'APROBADO').eq('en_plan_anual', true).lte('fecha_inicio', fin).gte('fecha_fin', ini).order('fecha_inicio');
+  const programados = (prog ?? []) as (Curso & { id: string })[];
   const cursos = (data ?? []) as (Curso & { id: string })[];
   const color = Object.fromEntries(cursos.map((c, i) => [c.id, COLORES[i % COLORES.length]]));
   const ant = m === 1 ? `${anio - 1}-12` : `${anio}-${String(m - 1).padStart(2, '0')}`;
@@ -49,6 +53,10 @@ export default async function Calendario({ searchParams }: { searchParams: Promi
                       {cursos.filter((c) => (c.fecha_inicio ?? '') <= k && k <= (c.fecha_fin ?? '')).map((c) => (
                         <Link key={c.id} href={`/curso/${c.id}`} className="ev" style={{ background: color[c.id] }} title={c.nombre}>{c.nombre}</Link>
                       ))}
+                      {programados.filter((c) => (c.fecha_inicio ?? '') <= k && k <= (c.fecha_fin ?? '')).map((c) => (
+                        <span key={`p${c.id}`} className="ev" style={{ background: 'transparent', color: '#334155', border: '1px dashed #64748b' }}
+                          title={`Programado en el Plan Anual: ${c.nombre} (inscripción aún no abierta)`}>🗓️ {c.nombre}</span>
+                      ))}
                       {(cierres ?? []).filter((c: any) => c.inscripcion_hasta === k).map((c: any) => (
                         <Link key={`x${c.id}`} href={`/curso/${c.id}`} className="cierre" title={`Cierra la inscripción: ${c.nombre}`}>⏰ {c.nombre}</Link>
                       ))}
@@ -60,7 +68,7 @@ export default async function Calendario({ searchParams }: { searchParams: Promi
           </tbody>
         </table>
       </div>
-      <p className="tenue">Barras de color: días de cursada. Recuadro rojo ⏰: último día de inscripción a un curso voluntario.</p>
+      <p className="tenue">Barras de color: días de cursada. Recuadro rojo ⏰: último día de inscripción a un curso voluntario. Recuadro punteado 🗓️: curso programado en el Plan Anual, con inscripción aún no abierta.</p>
     </>
   );
 }

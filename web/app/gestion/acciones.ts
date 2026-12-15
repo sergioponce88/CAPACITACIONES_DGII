@@ -104,14 +104,67 @@ export async function cambiarEstado(form: FormData) {
   }
   if (PIDEN_MOTIVO.includes(nuevo) && !comentario) volver(ruta, 'Escribí el motivo u observación.', false);
   if (['APROBADO', 'PUBLICADO'].includes(nuevo) && fichaCompleta(c!).errores.length) volver(ruta, 'La ficha tiene datos incompletos: observala para que la corrijan.', false);
-  const cambios: Record<string, any> = { estado: nuevo, actualizado_at: new Date().toISOString() };
+  // Destino al aprobar (ENVIADO → APROBADO) o al publicar (APROBADO → PUBLICADO): Cartelera Pública y/o Calendario Anual (Plan Anual)
+  // Si el formulario no trae el selector (otros botones de aprobación), se aprueba y se reserva en el calendario anual sin publicar
+  const traeDestino = form.has('dest_visible');
+  const destCart = traeDestino && form.get('dest_cartelera') === 'on';
+  const destPlan = traeDestino ? form.get('dest_plan') === 'on' : true;
+  const ahora = new Date().toISOString();
+  let final = nuevo;
+  const destino: Record<string, any> = {};
+  if (decideDGII(s) && actual === 'ENVIADO' && nuevo === 'APROBADO') {
+    if (!destCart && !destPlan) volver(ruta, 'Elegí al menos un destino: Cartelera Pública y/o Calendario Anual del Plan Anual.', false);
+    if (destCart) final = 'PUBLICADO';
+    destino.en_plan_anual = destPlan;
+    destino.plan_anual_at = destPlan ? ahora : null;
+    destino.destino_publicacion = destCart && destPlan ? 'AMBOS' : destCart ? 'CARTELERA' : 'PLAN_ANUAL';
+  } else if (decideDGII(s) && actual === 'APROBADO' && nuevo === 'PUBLICADO' && form.has('dest_plan_visible')) {
+    destino.en_plan_anual = destPlan;
+    destino.plan_anual_at = destPlan ? ahora : null;
+    destino.destino_publicacion = destPlan ? 'AMBOS' : 'CARTELERA';
+  }
+  const cambios: Record<string, any> = { estado: final, actualizado_at: ahora };
   if (PIDEN_MOTIVO.includes(nuevo)) cambios.observaciones = comentario;
-  await db().from('cursos').update(cambios).eq('id', id);
+  let { error } = await db().from('cursos').update({ ...cambios, ...destino }).eq('id', id);
+  let aviso = '';
+  if (error && Object.keys(destino).length) {
+    // Aún no se corrió el SQL de destino: se cambia el estado igual y se avisa
+    ({ error } = await db().from('cursos').update(cambios).eq('id', id));
+    aviso = ' Falta ejecutar en Supabase el SQL de destino de publicación (columnas en_plan_anual / destino_publicacion).';
+  }
+  if (error) volver(ruta, mensajeError(error), false);
+  const detalleDestino = destino.destino_publicacion
+    ? ` · destino: ${[destino.destino_publicacion !== 'PLAN_ANUAL' ? 'Cartelera Pública' : '', destino.en_plan_anual ? `Calendario Anual ${c!.ciclo}` : ''].filter(Boolean).join(' + ')}`
+    : '';
   // El comentario queda en el historial (visible para la escuela/referente) y en «observaciones» para que lo corrija y reenvíe
-  await agregarHistorial(id, quien(s), `Estado → ${ESTADOS_CURSO[nuevo].texto}`, comentario);
-  await auditar(quien(s), 'estado', `${id} → ${nuevo} ${comentario}`);
-  revalidatePath('/gestion'); revalidatePath('/');
-  volver(ruta, `Curso: ${ESTADOS_CURSO[nuevo].texto}.`);
+  await agregarHistorial(id, quien(s), `Estado → ${ESTADOS_CURSO[final].texto}${detalleDestino}`, comentario);
+  await auditar(quien(s), 'estado', `${id} → ${final}${detalleDestino} ${comentario}`);
+  revalidatePath('/gestion'); revalidatePath('/gestion/plan'); revalidatePath('/calendario'); revalidatePath('/');
+  volver(ruta, `Curso: ${ESTADOS_CURSO[final].texto}${detalleDestino}.${aviso}`);
+}
+
+/** D.G.I.I. suma o quita un curso aprobado del Calendario Anual (Gran Propuesta del Plan Anual) sin cambiar su estado */
+export async function guardarDestinoPlan(form: FormData) {
+  const s = await sesion();
+  const id = t(form, 'id');
+  const ruta = t(form, 'volver') || `/gestion/curso/${id}`;
+  const c = await curso(id);
+  if (!c) return volver(ruta, 'El curso no existe.', false);
+  if (!decideDGII(s)) return volver(ruta, 'Solo D.G.I.I. define el destino del curso.', false);
+  const estado = String(c.estado ?? '').trim().toUpperCase();
+  if (!['APROBADO', 'PUBLICADO', 'EN_CURSO', 'FINALIZADO'].includes(estado)) return volver(ruta, 'Solo los cursos aprobados pueden integrarse al calendario anual.', false);
+  const plan = form.get('dest_plan') === 'on';
+  const enCartelera = ['PUBLICADO', 'EN_CURSO', 'FINALIZADO'].includes(estado);
+  if (!plan && !enCartelera) return volver(ruta, 'Un curso aprobado sin publicar necesita al menos un destino: publicalo en cartelera o dejalo en el calendario anual.', false);
+  const { error } = await db().from('cursos').update({
+    en_plan_anual: plan, plan_anual_at: plan ? new Date().toISOString() : null,
+    destino_publicacion: plan ? (enCartelera ? 'AMBOS' : 'PLAN_ANUAL') : 'CARTELERA', actualizado_at: new Date().toISOString(),
+  }).eq('id', id);
+  if (error) return volver(ruta, `${mensajeError(error)} · ¿Ejecutaste el SQL de destino de publicación en Supabase?`, false);
+  await agregarHistorial(id, quien(s), plan ? `Incorporado al Calendario Anual ${c.ciclo}` : `Quitado del Calendario Anual ${c.ciclo}`);
+  await auditar(quien(s), 'destino plan anual', `${id} ${plan ? 'incorporado' : 'quitado'}`);
+  revalidatePath(`/gestion/curso/${id}`); revalidatePath('/gestion/plan'); revalidatePath('/calendario');
+  return volver(ruta, plan ? `Incorporado al Calendario Anual ${c.ciclo}.` : `Quitado del Calendario Anual ${c.ciclo}.`);
 }
 
 export async function borrarCurso(form: FormData) {

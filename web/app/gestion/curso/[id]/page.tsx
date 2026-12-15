@@ -8,15 +8,16 @@ import { DGII, EDITABLES, ESTADOS_CURSO, ESTADOS_INSC, grupoDe, NOTA_APROBACION,
 import { curso, db, ocupacion, puedeGestionar, sesion } from '@/lib/datos';
 import { fecha, fechaHora } from '@/lib/formato';
 import { emailConfigurado, linkMail, linkWhatsapp, mensajes, PLANTILLAS } from '@/lib/notif';
+import { esPdf, nombreDescarga } from '@/lib/proyectos';
 import { cruces, fichaCompleta } from '@/lib/validar';
-import { cambiarEstado, cambiarEstadoA, cambiarInscripcion, confirmar, designar, guardarNotas, registrarNotificaciones } from '../../acciones';
+import { cambiarEstado, cambiarEstadoA, cambiarInscripcion, confirmar, designar, guardarDestinoPlan, guardarNotas, registrarNotificaciones } from '../../acciones';
 
 export const dynamic = 'force-dynamic';
 type Q = { ver?: string; q?: string; modo?: string; dep?: string; tipo?: string; ok?: string; error?: string };
 
 /** Botones de cambio de estado para D.G.I.I. (los que piden motivo usan el comentario) */
 const DGII_ACCIONES: Record<string, { estado: string; texto: string; motivo?: boolean }[]> = {
-  ENVIADO: [{ estado: 'APROBADO', texto: '✅ Aprobar' }, { estado: 'OBSERVADO', texto: '↩️ Observar', motivo: true }, { estado: 'RECHAZADO', texto: '⛔ Rechazar', motivo: true }],
+  ENVIADO: [{ estado: 'APROBADO', texto: '✅ Aprobar con el destino elegido' }, { estado: 'OBSERVADO', texto: '↩️ Observar', motivo: true }, { estado: 'RECHAZADO', texto: '⛔ Rechazar', motivo: true }],
   APROBADO: [{ estado: 'PUBLICADO', texto: '📢 Publicar en cartelera' }, { estado: 'OBSERVADO', texto: '↩️ Observar', motivo: true }],
   PUBLICADO: [{ estado: 'EN_CURSO', texto: '▶️ Iniciar cursada' }, { estado: 'SUSPENDIDO', texto: '⏸️ Suspender', motivo: true }],
   EN_CURSO: [{ estado: 'FINALIZADO', texto: '🏁 Finalizar' }],
@@ -37,6 +38,10 @@ export default async function CursoGestion({ params, searchParams }: { params: P
   // Proyecto adjunto: consulta aparte para no depender de las columnas que trae curso()
   const { data: adj } = await db().from('cursos').select('proyecto_archivo_url, proyecto_archivo_nombre').eq('id', id).maybeSingle();
   const proyecto = (adj as any)?.proyecto_archivo_url ? { nombre: ((adj as any).proyecto_archivo_nombre as string | null) ?? null } : null;
+  // Destino de publicación y datos de versión/visado (consulta aparte: no falla si aún no se corrió el SQL de destino)
+  const { data: ex } = await db().from('cursos').select('en_plan_anual, destino_publicacion, proyecto_version, proyecto_visado_por, proyecto_visado_at').eq('id', id).maybeSingle();
+  const extra = (ex ?? {}) as { en_plan_anual?: boolean; destino_publicacion?: string; proyecto_version?: number; proyecto_visado_por?: string; proyecto_visado_at?: string };
+  const descarga = proyecto ? await nombreDescarga(c as any, proyecto.nombre) : null;
   const observado = String(c.estado).trim().toUpperCase() === 'OBSERVADO';
   const propio = [c.propone, c.escuela].includes(s.mia);
   const editable = s.esGestion || (propio && (EDITABLES.includes(c.estado) || observado));
@@ -74,7 +79,7 @@ export default async function CursoGestion({ params, searchParams }: { params: P
         <div className="pestanas">{pest.map(([k, t]) => <Link key={k} href={`?ver=${k}`} className={ver === k ? 'activa' : ''}>{t}</Link>)}</div>
       )}
 
-      {ver === 'ficha' && <Ficha c={c} s={s} proyecto={proyecto} />}
+      {ver === 'ficha' && <Ficha c={c} s={s} proyecto={proyecto} extra={extra} descarga={descarga} />}
       {ver === 'inscriptos' && conInscripcion && <Inscriptos id={id} />}
       {ver === 'designar' && conInscripcion && <Designar c={c} q={q} />}
       {ver === 'notas' && conInscripcion && <Notas id={id} />}
@@ -83,7 +88,9 @@ export default async function CursoGestion({ params, searchParams }: { params: P
   );
 }
 
-async function Ficha({ c, s, proyecto }: { c: any; s: Awaited<ReturnType<typeof sesion>>; proyecto: { nombre: string | null } | null }) {
+type Extra = { en_plan_anual?: boolean; destino_publicacion?: string; proyecto_version?: number; proyecto_visado_por?: string; proyecto_visado_at?: string };
+
+async function Ficha({ c, s, proyecto, extra, descarga }: { c: any; s: Awaited<ReturnType<typeof sesion>>; proyecto: { nombre: string | null } | null; extra: Extra; descarga: string | null }) {
   const { errores, avisos } = fichaCompleta(c);
   const { data: otros } = await db().from('cursos').select('id, nombre, escuela, propone, organiza, fecha_inicio, fecha_fin, estado').eq('ciclo', c.ciclo);
   const todos = [...avisos, ...cruces(c, (otros ?? []) as any[])];
@@ -93,6 +100,9 @@ async function Ficha({ c, s, proyecto }: { c: any; s: Awaited<ReturnType<typeof 
   const corrigiendo = estadoC === 'OBSERVADO' || (c.propone === s.mia && s.mia !== DGII && ['BORRADOR', 'OBSERVADO'].includes(estadoC));
   const acciones = decide && !corrigiendo ? DGII_ACCIONES[estadoC] ?? [] : [];
   const escuelaRevisa = c.estado === 'RECIBIDO' && c.escuela === s.mia;
+  // Selector de destino: al aprobar (ENVIADO) y mientras el curso aprobado siga en el plan (APROBADO / PUBLICADO / EN_CURSO)
+  const pideDestino = decide && !corrigiendo && estadoC === 'ENVIADO';
+  const editaPlan = decide && !corrigiendo && ['APROBADO', 'PUBLICADO', 'EN_CURSO'].includes(estadoC);
   const filas: [string, any][] = [
     ['Tipo', c.tipo], ['Área', c.area], ['Modalidad', c.modalidad], ['Propone', c.propone], ['Organiza', c.organiza],
     ['Destinatarios', c.destinatarios.join(', ')], ['Promociones', c.promociones || '—'], ['Cupo', c.cupo],
@@ -105,11 +115,32 @@ async function Ficha({ c, s, proyecto }: { c: any; s: Awaited<ReturnType<typeof 
         <div className="panel">
           <table className="tabla apilable"><tbody>{filas.map(([k, v]) => <tr key={k}><td className="tenue" style={{ width: 130 }}>{k}</td><td>{v}</td></tr>)}</tbody></table>
         </div>
-        {proyecto && (
+        {(proyecto || decide) && (
           <div className="panel"><div className="sub-titulo">Proyecto / Programa oficial adjunto</div>
-            <p style={{ margin: '0 0 10px', overflowWrap: 'anywhere' }}>📎 {proyecto.nombre || 'Documento adjunto'}</p>
-            <BotonProyecto id={c.id} nombre={proyecto.nombre} />
-            <p className="tenue" style={{ margin: '8px 0 0' }}>Descargalo para anexarlo a la Planificación Anual.</p>
+            {proyecto ? (
+              <>
+                <p style={{ margin: '0 0 6px', overflowWrap: 'anywhere' }}>📎 {proyecto.nombre || 'Documento adjunto'}
+                  {extra.proyecto_version ? <span className="tenue"> · versión {extra.proyecto_version}</span> : null}</p>
+                {extra.proyecto_visado_at && <p className="tenue" style={{ margin: '0 0 6px' }}>✅ Visado por {extra.proyecto_visado_por || 'D.G.I.I.'} · {fechaHora(extra.proyecto_visado_at)}</p>}
+                <p className="tenue" style={{ margin: '0 0 10px', overflowWrap: 'anywhere' }}>Se descarga como: <b>{descarga}</b></p>
+                <div className="fila" style={{ marginBottom: 6 }}>
+                  {esPdf(proyecto.nombre) && <a className="btn chico" style={{ flex: 'none' }} href={`/gestion/curso/${c.id}/proyecto?modo=ver`} target="_blank" rel="noreferrer">👁️ Vista previa</a>}
+                  <a className="btn chico primario" style={{ flex: 'none' }} href={`/gestion/curso/${c.id}/proyecto`}>⬇️ Descargar</a>
+                </div>
+                {!esPdf(proyecto.nombre) && <p className="tenue" style={{ margin: '0 0 6px' }}>Los documentos Word no tienen vista previa: descargalo para abrirlo.</p>}
+                <p className="tenue" style={{ margin: '0 0 6px' }}>Descargalo para anexarlo a la Planificación Anual.</p>
+              </>
+            ) : <p className="tenue">Este curso todavía no tiene proyecto adjunto.</p>}
+            {decide && (
+              <form method="post" action={`/gestion/curso/${c.id}/proyecto`} encType="multipart/form-data" style={{ marginTop: 8 }}>
+                <div className="sub-titulo">{proyecto ? 'Reemplazar por versión corregida / visada' : 'Subir proyecto'}</div>
+                <div className="fila">
+                  <input type="file" name="archivo" accept=".pdf,.doc,.docx" required />
+                  <button className="btn chico primario" style={{ flex: 'none' }}>📤 {proyecto ? 'Reemplazar' : 'Subir'}</button>
+                </div>
+                <p className="tenue" style={{ margin: '6px 0 0' }}>PDF o Word, hasta 10 MB. La versión anterior queda guardada y el cambio se registra en el historial como visado de D.G.I.I.</p>
+              </form>
+            )}
           </div>
         )}
         {[['Objetivo', c.objetivos], ['Contenidos mínimos', c.contenidos], ['Normativa', c.normativa], ['Evaluación', c.evaluacion],
@@ -128,6 +159,25 @@ async function Ficha({ c, s, proyecto }: { c: any; s: Awaited<ReturnType<typeof 
             <div className="sub-titulo">Decisión</div>
             <input type="hidden" name="id" value={c.id} />
             <textarea name="comentario" rows={3} placeholder="Comentario u observación (obligatorio para observar, rechazar o suspender)" />
+            {pideDestino && (
+              <fieldset style={{ margin: '10px 0 0', border: '1px solid var(--acento)', borderRadius: 8, padding: '8px 12px' }}>
+                <legend><b>¿Qué destino se le da al aprobar?</b> <span className="tenue">(una o ambas)</span></legend>
+                <input type="hidden" name="dest_visible" value="1" />
+                <label style={{ display: 'block', margin: '4px 0' }}><input type="checkbox" name="dest_cartelera" /> 📢 Publicar en Cartelera Pública (inscripción abierta)</label>
+                <label style={{ display: 'block', margin: '4px 0' }}><input type="checkbox" name="dest_plan" defaultChecked /> 🗓️ Incorporar al Calendario Anual Vigente / Gran Propuesta del Plan Anual {c.ciclo}</label>
+                <p className="tenue" style={{ margin: '4px 0 0' }}>Sin cartelera, el curso queda aprobado y reservado en el calendario anual; se publica después con «Publicar en cartelera».</p>
+              </fieldset>
+            )}
+            {editaPlan && (
+              <fieldset style={{ margin: '10px 0 0', border: '1px solid var(--borde)', borderRadius: 8, padding: '8px 12px' }}>
+                <legend><b>Destino</b></legend>
+                <input type="hidden" name="dest_plan_visible" value="1" />
+                <input type="hidden" name="volver" value={`/gestion/curso/${c.id}`} />
+                <p className="tenue" style={{ margin: '0 0 4px' }}>{['PUBLICADO', 'EN_CURSO'].includes(estadoC) ? '📢 Ya está en Cartelera Pública.' : '📢 Aún no está en cartelera: «Publicar en cartelera» abre la inscripción.'}</p>
+                <label style={{ display: 'block', margin: '4px 0' }}><input type="checkbox" name="dest_plan" defaultChecked={!!extra.en_plan_anual} /> 🗓️ En el Calendario Anual / Gran Propuesta del Plan Anual {c.ciclo}</label>
+                <button formAction={guardarDestinoPlan} className="btn chico" style={{ marginTop: 6 }}>💾 Guardar destino del plan</button>
+              </fieldset>
+            )}
             <div className="fila" style={{ marginTop: 10 }}>
               {acciones.map((a) => (
                 <button key={a.estado} formAction={cambiarEstadoA.bind(null, a.estado)} className={`btn chico ${a.motivo ? '' : 'primario'}`}
