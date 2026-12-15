@@ -99,17 +99,31 @@ export const JERARQUIAS: Record<string, string> = {
   'Oficial Ayudante': 'Oficiales Subalternos', 'Oficial Auxiliar': 'Oficiales Subalternos', 'Oficial Subayudante': 'Oficiales Subalternos',
   'Suboficial Mayor': 'Suboficiales', 'Suboficial Principal': 'Suboficiales', 'Sargento Ayudante': 'Suboficiales',
   'Sargento Primero': 'Suboficiales', 'Sargento': 'Suboficiales', 'Cabo Primero': 'Suboficiales', 'Cabo': 'Suboficiales',
-  'Agente': 'Agentes', 'Cadete': 'Cadetes / Aspirantes', 'Aspirante': 'Cadetes / Aspirantes', 'Civil': 'Personal civil',
+  'Agente': 'Agentes', 'Personal Transitorio Policial': 'Agentes',
+  'Cadete': 'Cadetes / Aspirantes', 'Aspirante': 'Cadetes / Aspirantes', 'Civil': 'Personal civil',
 };
+/**
+ * Escalas equivalentes: el Personal Transitorio Policial (PTP) cuenta como Agentes (su grupo principal en JERARQUIAS) y también como Suboficiales,
+ * para que pueda inscribirse en cursos dirigidos a Suboficiales y/o Agentes. Para validar destinatarios usá `gruposDe`, no `grupoDe`.
+ */
+const GRUPOS_EXTRA: Record<string, string[]> = { 'Personal Transitorio Policial': ['Suboficiales'] };
 /** En la Policía de Tucumán no existe «Oficial Subinspector»: la jerarquía inicial de oficiales es «Oficial Subayudante». Textos viejos o abreviados se corrigen acá. */
 export const ALIAS_JERARQUIA: Record<string, string> = {
   'oficial subinspector': 'Oficial Subayudante', 'subinspector': 'Oficial Subayudante', 'subayudante': 'Oficial Subayudante',
 };
+/** Jerarquía en minúsculas → nombre oficial (el padrón suele traerlas en MAYÚSCULAS, p. ej. «PERSONAL TRANSITORIO POLICIAL») */
+const JERARQUIA_OFICIAL: Record<string, string> = Object.fromEntries(Object.keys(JERARQUIAS).map((k) => [k.toLowerCase(), k]));
 export const normalizarJerarquia = (j?: string | null) => {
   const t = String(j ?? '').replace(/\s+/g, ' ').trim();
-  return ALIAS_JERARQUIA[t.toLowerCase()] ?? t;
+  const k = t.toLowerCase();
+  return ALIAS_JERARQUIA[k] ?? JERARQUIA_OFICIAL[k] ?? t;
 };
 export const grupoDe = (jerarquia?: string | null) => JERARQUIAS[normalizarJerarquia(jerarquia)] ?? null;
+/** Todos los grupos de destinatarios a los que pertenece una jerarquía (el principal primero, y los equivalentes) */
+export const gruposDe = (jerarquia?: string | null): string[] => {
+  const g = grupoDe(jerarquia);
+  return g ? [g, ...(GRUPOS_EXTRA[normalizarJerarquia(jerarquia)] ?? [])] : [];
+};
 
 export const ESTADOS_CURSO: Record<string, { texto: string; clase: string }> = {
   BORRADOR: { texto: 'Borrador', clase: 'gris' },

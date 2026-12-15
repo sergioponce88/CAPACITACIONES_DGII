@@ -16,7 +16,8 @@ const externoVacio = { fuerza: '', detalle: '', dni: '', credencial: '', jerarqu
 
 /**
  * Inscripción pública con dos canales:
- *  - Policía de Tucumán: SOLO si figura en el padrón activo (DNI + legajo). Datos oficiales bloqueados; edita WhatsApp y email.
+ *  - Policía de Tucumán: SOLO si figura en el padrón activo, validado únicamente por DNI. Datos oficiales bloqueados; edita WhatsApp, email
+ *    y, opcionalmente, su legajo / N° de cargo actual (nunca bloquea la inscripción).
  *    Si todavía no está cargado, puede pedir un alta provisoria: queda pre-inscripto, pendiente de verificación de identidad.
  *  - Servicio Penitenciario / otras fuerzas: solicitud «Pendiente de validación (Otra fuerza)», habilitada solo si el curso la admite.
  */
@@ -25,8 +26,10 @@ export function Inscribir({ cursoId, aceptaExternos }: { cursoId: string; acepta
   const [resultado, setResultado] = useState<Resultado>(null);
 
   // ── Policía de Tucumán ──
-  const [legajo, setLegajo] = useState('');
+  const [legajo, setLegajo] = useState(''); // legajo registrado en el padrón, editable y opcional
   const [dni, setDni] = useState('');
+  const [celularReg, setCelularReg] = useState(''); // contacto ya registrado (enmascarado): vacío en el campo = se conserva
+  const [emailReg, setEmailReg] = useState('');
   const [oficial, setOficial] = useState(oficialVacio);
   const [validado, setValidado] = useState(false);
   const [celular, setCelular] = useState('');
@@ -52,22 +55,20 @@ export function Inscribir({ cursoId, aceptaExternos }: { cursoId: string; acepta
   const cambiarVia = (v: Via) => { setVia(v); setResultado(null); };
   const reiniciarValidacion = () => {
     setValidado(false); setOficial(oficialVacio); setConsulta(null); setResultado(null);
+    setLegajo(''); setCelularReg(''); setEmailReg('');
     setPermiteAlta(false); setPrevio(null); setModoAlta(false); setAlta(altaVacia);
   };
 
   const validar = () => empezarConsulta(async () => {
     setResultado(null); setModoAlta(false);
-    const r = await consultarEfectivo(legajo, dni);
+    const r = await consultarEfectivo(dni);
     if (r.estado === 'encontrado') {
       setOficial({ jerarquia: r.datos.jerarquia, apellido: r.datos.apellido, nombre: r.datos.nombre, dependencia: r.datos.dependencia });
-      setCelular(r.datos.celular); setEmail(r.datos.email);
+      setLegajo(r.datos.legajo); setCelular(''); setEmail(''); setCelularReg(r.datos.celularRegistrado); setEmailReg(r.datos.emailRegistrado);
       setPermiteAlta(false); setPrevio(null);
       setValidado(true); setConsulta({ tipo: 'ok', texto: r.mensaje });
-    } else if (r.estado === 'ascenso') {
-      setOficial(oficialVacio); setPermiteAlta(false); setPrevio(null);
-      setValidado(true); setConsulta({ tipo: 'info', texto: r.mensaje });
     } else {
-      setValidado(false); setOficial(oficialVacio);
+      setValidado(false); setOficial(oficialVacio); setLegajo(''); setCelularReg(''); setEmailReg('');
       setPermiteAlta(r.estado === 'noPadron'); setPrevio(r.estado === 'noPadron' ? r.previo ?? null : null);
       setConsulta({ tipo: 'error', texto: r.mensaje });
     }
@@ -79,15 +80,19 @@ export function Inscribir({ cursoId, aceptaExternos }: { cursoId: string; acepta
     if (!deps.length) dependenciasParaAlta().then(setDeps).catch(() => setDeps([]));
   };
 
+  // Contacto: si ya hay uno registrado en el padrón, dejar el campo vacío lo conserva; si escribe algo, tiene que ser válido
+  const celularOk = celular.trim() ? celular.replace(/\D/g, '').length >= 8 : !!celularReg;
+  const emailOk = email.trim() ? EMAIL.test(email.trim()) : !!emailReg;
+
   const faltanPolicia = [
-    !validado && 'validar tus datos con el padrón',
-    celular.replace(/\D/g, '').length < 8 && 'WhatsApp',
-    !EMAIL.test(email.trim()) && 'email',
+    !validado && 'validar tu DNI con el padrón',
+    !celularOk && 'WhatsApp',
+    !emailOk && 'email',
   ].filter(Boolean) as string[];
 
   const faltanAlta = [
     !alta.jerarquia && 'jerarquía', alta.apellido.trim().length < 2 && 'apellido', alta.nombre.trim().length < 2 && 'nombre',
-    !depAlta && 'dependencia actual', celular.replace(/\D/g, '').length < 8 && 'WhatsApp', !EMAIL.test(email.trim()) && 'email',
+    !depAlta && 'dependencia actual', !celularOk && 'WhatsApp', !emailOk && 'email',
   ].filter(Boolean) as string[];
 
   const faltanExterno = [
@@ -113,8 +118,8 @@ export function Inscribir({ cursoId, aceptaExternos }: { cursoId: string; acepta
         {resultado.wa && <a className="btn primario" href={resultado.wa} target="_blank" rel="noreferrer">📲 Avisar a mi jefe por WhatsApp</a>}
         <p className="tenue" style={{ marginTop: 10 }}>
           {via === 'externo' ? 'Consultá el estado desde «Mis cursos» → «Otra fuerza» con tu DNI.'
-            : provisoria ? 'Podés ver el estado desde «Mis cursos» con tu legajo y DNI: aparece como «Pendiente de verificación de padrón».'
-            : 'Podés seguir tu inscripción desde «Mis cursos» con tu legajo y DNI.'}
+            : provisoria ? 'Podés ver el estado desde «Mis cursos» con tu DNI: aparece como «Pendiente de verificación de padrón».'
+            : 'Podés seguir tu inscripción desde «Mis cursos» con tu DNI.'}
         </p>
       </div>
     );
@@ -141,10 +146,14 @@ export function Inscribir({ cursoId, aceptaExternos }: { cursoId: string; acepta
   );
   const contacto = (
     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-      {campo('WhatsApp (celular)', <input type="tel" inputMode="tel" autoComplete="tel" value={celular} onChange={(e) => setCelular(e.target.value)} placeholder="3815123456" />, 'Con código de área, sin 0 ni 15.')}
-      {campo('Email', <input type="email" inputMode="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="nombre@correo.com" />)}
+      {campo('WhatsApp (celular)', <input type="tel" inputMode="tel" autoComplete="tel" value={celular} onChange={(e) => setCelular(e.target.value)} placeholder={celularReg ? `Registrado: ${celularReg}` : '3815123456'} />,
+        celularReg ? 'Dejálo vacío para conservar el registrado, o escribí uno nuevo (con código de área, sin 0 ni 15).' : 'Con código de área, sin 0 ni 15.', !celularReg)}
+      {campo('Email', <input type="email" inputMode="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={emailReg ? `Registrado: ${emailReg}` : 'nombre@correo.com'} />,
+        emailReg ? 'Dejálo vacío para conservar el registrado, o escribí uno nuevo.' : undefined, !emailReg)}
     </div>
   );
+  const campoLegajo = (ayuda: string) => campo('Legajo / N° de cargo actual — actualizalo si ascendiste',
+    <input inputMode="numeric" autoComplete="off" value={legajo} onChange={(e) => setLegajo(e.target.value)} placeholder="Opcional" />, ayuda, false);
 
   return (
     <form className="panel" noValidate onSubmit={(e) => {
@@ -162,12 +171,9 @@ export function Inscribir({ cursoId, aceptaExternos }: { cursoId: string; acepta
 
       {via === 'policia' ? (
         <>
-          <p className="tenue" style={{ marginTop: 6 }}>Solo puede inscribirse personal que figure en el padrón activo de la Policía de Tucumán. Validá tu legajo y DNI para continuar.</p>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-            {campo('Legajo', <input inputMode="numeric" autoComplete="off" value={legajo} onChange={(e) => { setLegajo(e.target.value); reiniciarValidacion(); }} placeholder="Ej.: 12345" />)}
-            {campo('DNI', <input inputMode="numeric" autoComplete="off" value={dni} onChange={(e) => { setDni(e.target.value); reiniciarValidacion(); }} placeholder="Sin puntos" />)}
-          </div>
-          <button type="button" className="btn chico" disabled={consultando || !legajo.trim() || !dni.trim()} onClick={validar}>
+          <p className="tenue" style={{ marginTop: 6 }}>Solo puede inscribirse personal que figure en el padrón activo de la Policía de Tucumán. Validá tu DNI para continuar.</p>
+          {campo('DNI', <input inputMode="numeric" autoComplete="off" value={dni} onChange={(e) => { setDni(e.target.value); reiniciarValidacion(); }} placeholder="Sin puntos" />)}
+          <button type="button" className="btn chico" disabled={consultando || !dni.trim()} onClick={validar}>
             {consultando ? 'Validando…' : '🔎 Validar con el padrón'}
           </button>
           {consulta && aviso(consulta)}
@@ -208,6 +214,7 @@ export function Inscribir({ cursoId, aceptaExternos }: { cursoId: string; acepta
                   </select>
                   {alta.dependencia === OTRA && <input style={{ marginTop: 6 }} value={alta.otraDep} onChange={(e) => ponerAlta('otraDep', e.target.value)} maxLength={120} placeholder="Escribí el nombre de tu dependencia" />}
                 </>))}
+              {!previo && campoLegajo('Opcional: si no lo tenés a mano, tu DNI queda como identificador y después lo podés actualizar.')}
               {contacto}
             </>
           )}
@@ -226,6 +233,7 @@ export function Inscribir({ cursoId, aceptaExternos }: { cursoId: string; acepta
                   {campo('Dependencia', bloqueado(oficial.dependencia), undefined, false)}
                 </>
               )}
+              {campoLegajo('Opcional: tu legajo cambia con cada ascenso. Si el registrado está desactualizado, escribí el actual. Nunca bloquea tu inscripción.')}
               {contacto}
             </>
           )}
@@ -237,7 +245,7 @@ export function Inscribir({ cursoId, aceptaExternos }: { cursoId: string; acepta
           <button className="btn primario" style={{ width: '100%', marginTop: 6 }} disabled={enviando || (modoAlta ? faltanAlta.length > 0 : faltanPolicia.length > 0)}>
             {enviando ? 'Enviando…' : modoAlta ? '📝 Solicitar alta e inscripción provisoria' : '✍️ Confirmar inscripción'}
           </button>
-          {!modoAlta && <p className="tenue" style={{ fontSize: 12, marginTop: 8 }}>Al confirmar solo se actualizan tu WhatsApp y email (y tu legajo si ascendiste).</p>}
+          {!modoAlta && <p className="tenue" style={{ fontSize: 12, marginTop: 8 }}>Al confirmar solo se actualizan tu WhatsApp y email (y tu legajo, si lo modificaste).</p>}
         </>
       ) : (
         <>

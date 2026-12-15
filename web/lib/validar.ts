@@ -1,6 +1,6 @@
 /** Validaciones de la ficha del curso y de la inscripción (se usan en el navegador y en el servidor). */
 import {
-  AVISO_CIERRE_DIAS, type Curso, grupoDe, HORAS_MINIMAS, MAX_HS_DIA_HABIL, MAX_HS_DIA_INTERNADO, PROMOCION,
+  AVISO_CIERRE_DIAS, type Curso, gruposDe, HORAS_MINIMAS, MAX_HS_DIA_HABIL, MAX_HS_DIA_INTERNADO, PROMOCION,
 } from './catalogos';
 
 const aFecha = (v?: string | null) => (v && /^\d{4}-\d{2}-\d{2}/.test(v) ? new Date(v.slice(0, 10) + 'T12:00:00') : null);
@@ -140,8 +140,9 @@ export function puedeInscribirse(c: Curso, efectivo: { jerarquia?: string | null
   if (c.estado !== 'PUBLICADO') return 'El curso no tiene la inscripción abierta.';
   if (c.inscripcion_desde && hoy < c.inscripcion_desde) return `La inscripción abre el ${c.inscripcion_desde.split('-').reverse().join('/')}.`;
   if (c.inscripcion_hasta && hoy > c.inscripcion_hasta) return 'La inscripción ya cerró.';
-  const g = grupoDe(efectivo.jerarquia);
-  if (c.destinatarios?.length && g && !c.destinatarios.includes(g)) return `El curso está destinado a: ${c.destinatarios.join(', ')}.`;
+  // Basta con que alguno de sus grupos (p. ej. Personal Transitorio Policial = Agentes y Suboficiales) esté entre los destinatarios
+  const gs = gruposDe(efectivo.jerarquia);
+  if (c.destinatarios?.length && gs.length && !gs.some((g) => c.destinatarios.includes(g))) return `El curso está destinado a: ${c.destinatarios.join(', ')}.`;
   return '';
 }
 

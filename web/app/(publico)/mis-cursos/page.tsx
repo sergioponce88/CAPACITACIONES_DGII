@@ -7,22 +7,28 @@ import { recordarConsulta } from '@/components/FranjaCursante';
 import { ESTADOS_EXT } from '@/lib/externos';
 import { fecha, fechaHora } from '@/lib/formato';
 import { diaLocal, fueraDeTermino } from '@/lib/notificacion';
-import { confirmarNotificacion, misCursos, type RespuestaMisCursos } from '../acciones';
+import { confirmarNotificacion, inscribirseDirecto, misCursos, type RespuestaMisCursos } from '../acciones';
 
 type Canal = 'policia' | 'externo';
 
 export default function MisCursos() {
   const [canal, setCanal] = useState<Canal>('policia');
   const [dni, setDni] = useState('');
-  const [legajo, setLegajo] = useState('');
   const [res, setRes] = useState<RespuestaMisCursos | null>(null);
   const [pendiente, empezar] = useTransition();
-  // Notificación obligatoria por promoción: se usan el DNI y legajo con los que se hizo la consulta
-  const [consultado, setConsultado] = useState({ dni: '', legajo: '' });
+  // Notificación obligatoria e inscripción directa: se usa el DNI con el que se hizo la consulta (el legajo ya no interviene)
+  const [consultado, setConsultado] = useState({ dni: '' });
   const [avisoNotif, setAvisoNotif] = useState<string | null>(null);
   const [notificando, empezarNotif] = useTransition();
+  const [avisoInsc, setAvisoInsc] = useState<{ ok: boolean; mensaje: string; wa?: string } | null>(null);
+  const [inscribiendo, empezarInsc] = useTransition();
+  const inscribirme = (cursoId: string) => empezarInsc(async () => {
+    const r = await inscribirseDirecto(cursoId, consultado.dni);
+    setAvisoInsc(r);
+    if (r.ok) setRes(await misCursos(consultado.dni, '', 'policia')); // la inscripción pasa a la lista y el curso sale de los abiertos
+  });
   const notificarse = (id: string) => empezarNotif(async () => {
-    const r = await confirmarNotificacion(id, consultado.dni, consultado.legajo);
+    const r = await confirmarNotificacion(id, consultado.dni);
     if (r.ok) {
       const cuando = r.notificado_at ?? new Date().toISOString();
       setRes((a) => (a && 'lista' in a ? ({ ...a, lista: a.lista.map((i: any) => (i.id === id ? { ...i, notificado_at: cuando } : i)) } as RespuestaMisCursos) : a));
@@ -33,7 +39,7 @@ export default function MisCursos() {
   const obligatorias = res && 'lista' in res && !res.externa
     ? res.lista.filter((i: any) => i.curso?.caracter === 'Obligatorio' && i.via !== 'AUTO' && ['CONFIRMADA', 'AVALADA'].includes(i.estado) && !i.notificado_at)
     : [];
-  const cambiar = (c: Canal) => { setCanal(c); setRes(null); };
+  const cambiar = (c: Canal) => { setCanal(c); setRes(null); setAvisoInsc(null); };
   return (
     <>
       <div className="cabecera"><div><h1>Mis cursos</h1>
@@ -41,8 +47,8 @@ export default function MisCursos() {
           ? 'Consultá tus inscripciones, su estado y tus notas. Es solo para personal que figura en el padrón activo de la Policía de Tucumán.'
           : 'Consultá el estado de tu solicitud de inscripción como personal de otra fuerza.'}</p></div></div>
       <form className="panel" onSubmit={(e) => { e.preventDefault(); empezar(async () => {
-          const r = await misCursos(dni, legajo, canal);
-          setRes(r); setConsultado({ dni, legajo }); setAvisoNotif(null);
+          const r = await misCursos(dni, '', canal);
+          setRes(r); setConsultado({ dni }); setAvisoNotif(null); setAvisoInsc(null);
           if ('persona' in r && !r.externa && !r.provisoria) recordarConsulta(r.persona); // la franja superior saluda por el nombre un rato
         }); }}>
         <div role="radiogroup" aria-label="¿A qué fuerza pertenecés?" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
@@ -54,7 +60,6 @@ export default function MisCursos() {
           </button>
         </div>
         <div className="fila">
-          {canal === 'policia' && <div className="campo"><label>Legajo</label><input value={legajo} onChange={(e) => setLegajo(e.target.value)} inputMode="numeric" autoComplete="off" required /></div>}
           <div className="campo"><label>DNI</label><input value={dni} onChange={(e) => setDni(e.target.value)} inputMode="numeric" autoComplete="off" required /></div>
           <button className="btn primario" style={{ flex: 'none', marginBottom: 14 }} disabled={pendiente}>{pendiente ? 'Consultando…' : 'Consultar'}</button>
         </div>
@@ -138,11 +143,20 @@ export default function MisCursos() {
           </div>
           <div className="panel">
             <div className="sub-titulo">✍️ Cursos abiertos para inscribirte</div>
+            {avisoInsc && (
+              <div className={avisoInsc.ok ? 'aviso' : 'aviso error'} role={avisoInsc.ok ? 'status' : 'alert'} style={{ margin: '8px 0' }}>
+                {avisoInsc.ok ? '✅' : '⛔'} {avisoInsc.mensaje}
+                {avisoInsc.wa && <div style={{ marginTop: 8 }}><a className="btn primario chico" href={avisoInsc.wa} target="_blank" rel="noreferrer">📲 Avisar a mi jefe por WhatsApp</a></div>}
+              </div>
+            )}
             {!res.abiertos.length && <p className="tenue">{res.provisoria ? 'Podrás inscribirte a otros cursos cuando se verifique tu alta en el padrón.' : 'Por ahora no hay cursos con inscripción abierta disponibles para vos.'}</p>}
             {res.abiertos.map((c) => (
               <div key={c.id} className="tarjeta" style={{ marginTop: 10 }}>
                 <div className="arriba"><b>{c.nombre}</b>
-                  <Link className="btn chico primario" style={{ flex: 'none' }} href={`/curso/${c.id}#inscripcion`}>Inscribirme</Link></div>
+                  <span style={{ display: 'flex', gap: 6, flex: 'none' }}>
+                    <Link className="btn chico" href={`/curso/${c.id}`}>Ver curso</Link>
+                    <button type="button" className="btn chico primario" disabled={inscribiendo} onClick={() => inscribirme(c.id)}>{inscribiendo ? 'Inscribiendo…' : 'Inscribirme'}</button>
+                  </span></div>
                 <div className="tenue">📅 {fecha(c.fecha_inicio)} al {fecha(c.fecha_fin)} · 📍 {c.lugar || c.modalidad || 'A confirmar'} · 🏫 {c.escuela}</div>
               </div>
             ))}
