@@ -119,6 +119,7 @@ export const EDITABLES = ['BORRADOR', 'OBSERVADO', 'RECIBIDO'];
 export const EN_CARTELERA = ['PUBLICADO', 'EN_CURSO'];
 
 export const ESTADOS_INSC: Record<string, { texto: string; clase: string }> = {
+  PENDIENTE_PADRON: { texto: 'Pendiente de verificación de padrón', clase: 'ambar' },
   SOLICITADA: { texto: 'Espera aval del jefe', clase: 'celeste' },
   AVALADA: { texto: 'Avalada por la dependencia', clase: 'azul' },
   CONFIRMADA: { texto: 'Confirmada', clase: 'ok' },

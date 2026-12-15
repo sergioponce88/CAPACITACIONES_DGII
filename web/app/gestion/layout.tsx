@@ -3,6 +3,7 @@ import { MenuMovil } from '@/components/MenuMovil';
 import { Nav } from '@/components/Nav';
 import { Tema } from '@/components/Tema';
 import { ROLES } from '@/lib/catalogos';
+import { noLeidosChat, puedeChatear } from '@/lib/chat';
 import { db, sesion } from '@/lib/datos';
 import { salir } from '../login/actions';
 
@@ -12,6 +13,7 @@ export default async function GestionLayout({ children }: { children: React.Reac
   const { count: avales } = await db().from('inscripciones').select('id, personal!inner(dependencia)', { count: 'exact', head: true })
     .eq('estado', 'SOLICITADA').eq('personal.dependencia', s.mia);
   const { count: bandeja } = s.esGestion ? await db().from('cursos').select('id', { count: 'exact', head: true }).eq('estado', 'ENVIADO') : { count: 0 };
+  const noLeidos = await noLeidosChat(s);
   const items = [
     { href: '/gestion', texto: s.esGestion ? 'Bandeja D.G.I.I.' : 'Inicio', ico: '📥', globo: bandeja ?? 0 },
     ...(propone ? [
@@ -20,10 +22,11 @@ export default async function GestionLayout({ children }: { children: React.Reac
       { href: '/gestion/plan', texto: 'Plan anual', ico: '🗓️' },
     ] : []),
     { href: '/gestion/personal', texto: 'Mi personal', ico: '👮', globo: avales ?? 0 },
+    ...(puedeChatear(s) ? [{ href: '/gestion/mensajes', texto: 'Mensajes', ico: '💬', globo: noLeidos }] : []),
     ...(s.esGestion ? [{ href: '/gestion/config', texto: 'Configuración', ico: '⚙️' }] : []),
     { href: '/', texto: 'Ver cursos disponibles', ico: '📢' },
   ];
-  const movil = items.filter((i) => ['/gestion', '/gestion/nueva', '/gestion/propuestas', '/gestion/personal', '/'].includes(i.href)).slice(0, 5);
+  const movil = items.filter((i) => ['/gestion', '/gestion/nueva', '/gestion/propuestas', '/gestion/personal', '/gestion/mensajes'].includes(i.href)).slice(0, 5);
   const tema = (await cookies()).get('tema')?.value === 'claro' ? 'claro' : 'oscuro';
   const cuenta = (
     <div className="usuario">
@@ -36,7 +39,7 @@ export default async function GestionLayout({ children }: { children: React.Reac
   return (
     <div className="app">
       {/* Celular (< 768 px): barra superior compacta con menú desplegable */}
-      <MenuMovil titulo="Capacitaciones D.G.I.I." pendientes={(bandeja ?? 0) + (avales ?? 0)}>
+      <MenuMovil titulo="Capacitaciones D.G.I.I." pendientes={(bandeja ?? 0) + (avales ?? 0) + noLeidos}>
         <Nav items={items} />
         {cuenta}
       </MenuMovil>

@@ -5,7 +5,9 @@ import { TarjetaCurso } from '@/components/TarjetaCurso';
 import { type Curso, grupoDe } from '@/lib/catalogos';
 import { db, sesion } from '@/lib/datos';
 import { fecha } from '@/lib/formato';
+import { BadgeVerificar } from '@/components/BadgeVerificar';
 import { avalar, designarPropio } from '../acciones';
+import { rechazarAltaProvisoria, verificarIdentidad } from '../padron';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,11 +15,15 @@ export default async function MiPersonal({ searchParams }: { searchParams: Promi
   const s = await sesion();
   const q = await searchParams;
   const { data: propio } = await db().from('personal').select('*').eq('dependencia', s.mia).eq('activo', true).order('apellido');
-  const legajos = (propio ?? []).map((p: any) => p.legajo);
+  // Altas provisorias: efectivos que no figuraban en el padrón (verificado = false). D.G.I.I. ve todas; cada jefe, las de su dependencia.
+  const baseSV = db().from('personal').select('*').eq('verificado', false).neq('origen', 'autoinscripcion_rechazada');
+  const { data: svData } = await (s.esGestion ? baseSV : baseSV.eq('dependencia', s.mia)).order('apellido');
+  const sinVerificar = (svData ?? []) as any[];
+  const legajos = [...new Set([...(propio ?? []).map((p: any) => p.legajo), ...sinVerificar.map((p) => p.legajo)])];
   const { data: insc } = legajos.length
     ? await db().from('inscripciones').select('*, curso:cursos(id, nombre, fecha_inicio, fecha_fin, escuela)').in('legajo', legajos).order('creado_at', { ascending: false })
     : { data: [] };
-  const porLegajo = Object.fromEntries((propio ?? []).map((p: any) => [p.legajo, p]));
+  const porLegajo = Object.fromEntries([...(propio ?? []), ...sinVerificar].map((p: any) => [p.legajo, p]));
   const lista = ((insc ?? []) as any[]).map((i) => ({ ...i, p: porLegajo[i.legajo] ?? {} }));
   const pedidos = lista.filter((i) => i.estado === 'SOLICITADA');
   const { data: publicados } = await db().from('cursos').select('*').eq('estado', 'PUBLICADO').order('fecha_inicio');
@@ -35,6 +41,32 @@ export default async function MiPersonal({ searchParams }: { searchParams: Promi
         <div className="kpi"><span>Inscripciones activas</span><b>{lista.filter((i) => ['AVALADA', 'CONFIRMADA', 'ESPERA'].includes(i.estado)).length}</b></div>
       </div>
       {!propio?.length && <div className="aviso error">No hay personal cargado para «{s.mia}». La D.G.I.I. lo carga en Configuración (el nombre de la dependencia debe coincidir).</div>}
+
+      {sinVerificar.length > 0 && (
+        <div className="panel" style={{ borderColor: '#d97706', borderWidth: 2 }}>
+          <div className="sub-titulo">⚠️ Verificar identidad — no figuraban en padrón ({sinVerificar.length})</div>
+          <p className="tenue">Se anotaron solos a un curso sin figurar en el padrón. Compará sus datos con su legajo: al verificarlos pasan al padrón activo y sus pedidos siguen el circuito normal (aval del jefe y confirmación de la escuela).</p>
+          {sinVerificar.map((p) => (
+            <div key={p.legajo} className="fila" style={{ borderBottom: '1px solid var(--borde)', padding: '8px 0', alignItems: 'flex-start' }}>
+              <div style={{ flex: 3 }}>
+                <BadgeVerificar corto /> <b>{p.jerarquia} {p.apellido}, {p.nombre}</b>
+                <div className="tenue">leg. {p.legajo} · DNI {p.dni} · {p.dependencia || 'sin dependencia'} · {p.celular} · {p.email}</div>
+                {lista.filter((i) => i.legajo === p.legajo && ['PENDIENTE_PADRON', 'SOLICITADA', 'AVALADA', 'ESPERA'].includes(i.estado)).map((i) => (
+                  <div key={i.id} className="tenue">↳ <EstadoInsc estado={i.estado} /> {i.curso?.nombre} · inicia {fecha(i.curso?.fecha_inicio)}</div>
+                ))}
+              </div>
+              <form action={verificarIdentidad} style={{ flex: 'none' }}>
+                <input type="hidden" name="legajo" value={p.legajo} /><input type="hidden" name="volver" value="/gestion/personal" />
+                <button className="btn chico primario">✅ Verificar identidad</button>
+              </form>
+              <form action={rechazarAltaProvisoria} className="fila" style={{ flex: 2 }}>
+                <input type="hidden" name="legajo" value={p.legajo} /><input type="hidden" name="volver" value="/gestion/personal" />
+                <input name="motivo" placeholder="Motivo del rechazo" required /><button className="btn chico" style={{ flex: 'none' }}>Rechazar</button>
+              </form>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="panel">
         <div className="sub-titulo">Pedidos de aval ({pedidos.length})</div>
@@ -82,7 +114,7 @@ export default async function MiPersonal({ searchParams }: { searchParams: Promi
         {!lista.length && <p className="tenue">Sin inscripciones.</p>}
         {lista.map((i) => (
           <div key={i.id} style={{ marginBottom: 6 }}>
-            <EstadoInsc estado={i.estado} /> <b>{i.p.apellido}, {i.p.nombre}</b> · <Link href={`/curso/${i.curso?.id}`}>{i.curso?.nombre}</Link>
+            <EstadoInsc estado={i.estado} /> <b>{i.p.apellido}, {i.p.nombre}</b> {i.p.verificado === false && <BadgeVerificar corto />} · <Link href={`/curso/${i.curso?.id}`}>{i.curso?.nombre}</Link>
             <span className="tenue"> · {fecha(i.curso?.fecha_inicio)}{i.motivo ? ` · ${i.motivo}` : ''}</span>
           </div>
         ))}

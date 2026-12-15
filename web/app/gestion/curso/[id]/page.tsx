@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { BadgeVerificar } from '@/components/BadgeVerificar';
 import { BotonProyecto } from '@/components/BotonProyecto';
 import { Copiar } from '@/components/Copiar';
 import { Caracter, EstadoCurso, EstadoInsc } from '@/components/Etiqueta';
@@ -12,6 +13,7 @@ import { emailConfigurado, linkMail, linkWhatsapp, mensajes, PLANTILLAS } from '
 import { esPdf, nombreDescarga } from '@/lib/proyectos';
 import { cruces, fichaCompleta } from '@/lib/validar';
 import { cambiarEstado, cambiarEstadoA, cambiarInscripcion, confirmar, designar, guardarDestinoPlan, guardarNotas, registrarNotificaciones } from '../../acciones';
+import { rechazarAltaProvisoria, verificarIdentidad } from '../../padron';
 import { cambiarExterno, confirmarExterno } from './externos';
 
 export const dynamic = 'force-dynamic';
@@ -41,6 +43,10 @@ export default async function CursoGestion({ params, searchParams }: { params: P
   const { count: nExtPend } = conInscripcion
     ? await db().from('inscripciones_externas').select('id', { count: 'exact', head: true }).eq('curso_id', id).eq('estado', 'PENDIENTE_VALIDACION')
     : { count: 0 };
+  // Pre-inscripciones provisorias (efectivos que no figuraban en el padrón) a verificar
+  const { count: nPadron } = conInscripcion
+    ? await db().from('inscripciones').select('id', { count: 'exact', head: true }).eq('curso_id', id).eq('estado', 'PENDIENTE_PADRON')
+    : { count: 0 };
   // Proyecto adjunto: consulta aparte para no depender de las columnas que trae curso()
   const { data: adj } = await db().from('cursos').select('proyecto_archivo_url, proyecto_archivo_nombre').eq('id', id).maybeSingle();
   const proyecto = (adj as any)?.proyecto_archivo_url ? { nombre: ((adj as any).proyecto_archivo_nombre as string | null) ?? null } : null;
@@ -54,7 +60,7 @@ export default async function CursoGestion({ params, searchParams }: { params: P
   // Quien cargó el curso como referente de una Escuela/Unidad (aunque también tenga rol D.G.I.I.)
   const comoReferente = c.propone === s.mia && s.mia !== DGII;
   const tambienDecide = s.esGestion || ['dgii', 'admin'].includes(String((s as any).rol ?? '').toLowerCase());
-  const pest = [['ficha', 'Ficha'], ...(conInscripcion ? [['inscriptos', `Inscriptos (${oc.ocupados}/${c.cupo})`], ['externos', `Otras fuerzas${nExtPend ? ` (${nExtPend} pendientes)` : ''}`], ['designar', 'Designar personal'], ['notas', 'Asistencia y notas'], ['notificar', 'Notificar']] : [])];
+  const pest = [['ficha', 'Ficha'], ...(conInscripcion ? [['inscriptos', `Inscriptos (${oc.ocupados}/${c.cupo})${nPadron ? ` · ⚠️ ${nPadron} a verificar` : ''}`], ['externos', `Otras fuerzas${nExtPend ? ` (${nExtPend} pendientes)` : ''}`], ['designar', 'Designar personal'], ['notas', 'Asistencia y notas'], ['notificar', 'Notificar']] : [])];
 
   return (
     <>
@@ -228,13 +234,30 @@ const inscriptosDe = async (id: string) => {
 
 async function Inscriptos({ id }: { id: string }) {
   const lista = await inscriptosDe(id);
-  const pend = lista.filter((i) => ['SOLICITADA', 'AVALADA', 'ESPERA'].includes(i.estado));
+  const pend = lista.filter((i) => ['PENDIENTE_PADRON', 'SOLICITADA', 'AVALADA', 'ESPERA'].includes(i.estado));
+  const volver = `/gestion/curso/${id}?ver=inscriptos`;
   return (
     <>
       <div className="panel">
         <div className="sub-titulo">Por confirmar ({pend.length})</div>
         {!pend.length && <p className="tenue">No hay inscripciones pendientes.</p>}
-        {pend.map((i) => (
+        {pend.map((i) => i.p.verificado === false ? (
+          <div key={i.id} className="fila" style={{ borderBottom: '1px solid var(--borde)', padding: '8px 6px', background: 'rgba(245,158,11,.10)', borderLeft: '4px solid #d97706', alignItems: 'flex-start' }}>
+            <div style={{ flex: 3 }}>
+              <BadgeVerificar /> <EstadoInsc estado={i.estado} /><br />
+              <b>{i.p.jerarquia} {i.p.apellido}, {i.p.nombre}</b>
+              <span className="tenue"> · leg. {i.legajo} · DNI {i.p.dni} · {i.p.dependencia} · {i.p.celular} · {i.p.email}</span>
+              <div className="tenue">No ocupa cupo hasta que verifiques su identidad con su legajo. Al verificar, se confirma en este curso (o queda en lista de espera si no hay lugar).</div>
+            </div>
+            <form action={verificarIdentidad} style={{ flex: 'none' }}>
+              <input type="hidden" name="curso" value={id} /><input type="hidden" name="legajo" value={i.legajo} /><input type="hidden" name="volver" value={volver} />
+              <button className="btn chico primario">✅ Verificar identidad y confirmar</button></form>
+            <form action={rechazarAltaProvisoria} className="fila" style={{ flex: 2 }}>
+              <input type="hidden" name="curso" value={id} /><input type="hidden" name="legajo" value={i.legajo} /><input type="hidden" name="volver" value={volver} />
+              <input name="motivo" placeholder="Motivo del rechazo" required /><button className="btn chico" style={{ flex: 'none' }}>Rechazar</button>
+            </form>
+          </div>
+        ) : (
           <div key={i.id} className="fila" style={{ borderBottom: '1px solid var(--borde)', padding: '8px 0' }}>
             <div style={{ flex: 3 }}><EstadoInsc estado={i.estado} /> <b>{i.p.jerarquia} {i.p.apellido}, {i.p.nombre}</b>
               <span className="tenue"> · leg. {i.legajo} · {i.p.dependencia} · {VIAS[i.via]}</span></div>
@@ -258,7 +281,7 @@ async function Inscriptos({ id }: { id: string }) {
             <thead><tr><th>Legajo</th><th>Efectivo</th><th>Dependencia</th><th>Vía</th><th>Estado</th><th>Baja</th></tr></thead>
             <tbody>{lista.map((i) => (
               <tr key={i.id}>
-                <td>{i.legajo}</td><td>{i.p.jerarquia} {i.p.apellido}, {i.p.nombre}</td><td className="tenue">{i.p.dependencia}</td>
+                <td>{i.legajo}</td><td>{i.p.jerarquia} {i.p.apellido}, {i.p.nombre}{i.p.verificado === false && <div><BadgeVerificar corto /></div>}</td><td className="tenue">{i.p.dependencia}</td>
                 <td className="tenue">{VIAS[i.via]}</td><td><EstadoInsc estado={i.estado} />{i.motivo && <div className="tenue">{i.motivo}</div>}</td>
                 <td>{!['BAJA', 'RECHAZADA'].includes(i.estado) && (
                   <form action={cambiarInscripcion} className="fila" style={{ flexWrap: 'nowrap' }}>

@@ -1,19 +1,23 @@
 'use client';
 
 import { useState, useTransition } from 'react';
+import { JERARQUIAS } from '@/lib/catalogos';
 import { FUERZAS_EXTERNAS } from '@/lib/externos';
-import { consultarEfectivo, inscribirExterno, inscribirseCompleto } from '../../acciones';
+import { consultarEfectivo, dependenciasParaAlta, inscribirExterno, inscribirseCompleto, type PrevioAlta, solicitarAltaProvisoria } from '../../acciones';
 
 type Aviso = { tipo: 'ok' | 'error' | 'info'; texto: string } | null;
 type Resultado = { ok: boolean; mensaje: string; wa?: string } | null;
 type Via = 'policia' | 'externo';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const OTRA = '__otra__';
 const oficialVacio = { jerarquia: '', apellido: '', nombre: '', dependencia: '' };
+const altaVacia = { jerarquia: '', apellido: '', nombre: '', dependencia: '', otraDep: '' };
 const externoVacio = { fuerza: '', detalle: '', dni: '', credencial: '', jerarquia: '', apellido: '', nombre: '', unidad: '', celular: '', email: '' };
 
 /**
  * Inscripción pública con dos canales:
  *  - Policía de Tucumán: SOLO si figura en el padrón activo (DNI + legajo). Datos oficiales bloqueados; edita WhatsApp y email.
+ *    Si todavía no está cargado, puede pedir un alta provisoria: queda pre-inscripto, pendiente de verificación de identidad.
  *  - Servicio Penitenciario / otras fuerzas: solicitud «Pendiente de validación (Otra fuerza)», habilitada solo si el curso la admite.
  */
 export function Inscribir({ cursoId, aceptaExternos }: { cursoId: string; aceptaExternos: boolean }) {
@@ -31,32 +35,59 @@ export function Inscribir({ cursoId, aceptaExternos }: { cursoId: string; acepta
   const [consultando, empezarConsulta] = useTransition();
   const [enviando, empezarEnvio] = useTransition();
 
+  // ── Alta provisoria (no figura en el padrón) ──
+  const [permiteAlta, setPermiteAlta] = useState(false);
+  const [previo, setPrevio] = useState<PrevioAlta | null>(null);
+  const [modoAlta, setModoAlta] = useState(false);
+  const [alta, setAlta] = useState(altaVacia);
+  const [deps, setDeps] = useState<string[]>([]);
+  const ponerAlta = (k: keyof typeof altaVacia, v: string) => setAlta((a) => ({ ...a, [k]: v }));
+  const depAlta = alta.dependencia === OTRA ? alta.otraDep.trim() : alta.dependencia;
+
   // ── Otras fuerzas ──
   const [x, setX] = useState(externoVacio);
   const ponerX = (k: keyof typeof externoVacio, v: string) => setX((a) => ({ ...a, [k]: v }));
   const fuerza = FUERZAS_EXTERNAS.find((f) => f.valor === x.fuerza);
 
   const cambiarVia = (v: Via) => { setVia(v); setResultado(null); };
-  const reiniciarValidacion = () => { setValidado(false); setOficial(oficialVacio); setConsulta(null); setResultado(null); };
+  const reiniciarValidacion = () => {
+    setValidado(false); setOficial(oficialVacio); setConsulta(null); setResultado(null);
+    setPermiteAlta(false); setPrevio(null); setModoAlta(false); setAlta(altaVacia);
+  };
 
   const validar = () => empezarConsulta(async () => {
-    setResultado(null);
+    setResultado(null); setModoAlta(false);
     const r = await consultarEfectivo(legajo, dni);
     if (r.estado === 'encontrado') {
       setOficial({ jerarquia: r.datos.jerarquia, apellido: r.datos.apellido, nombre: r.datos.nombre, dependencia: r.datos.dependencia });
       setCelular(r.datos.celular); setEmail(r.datos.email);
+      setPermiteAlta(false); setPrevio(null);
       setValidado(true); setConsulta({ tipo: 'ok', texto: r.mensaje });
     } else if (r.estado === 'ascenso') {
-      setOficial(oficialVacio); setValidado(true); setConsulta({ tipo: 'info', texto: r.mensaje });
+      setOficial(oficialVacio); setPermiteAlta(false); setPrevio(null);
+      setValidado(true); setConsulta({ tipo: 'info', texto: r.mensaje });
     } else {
-      setValidado(false); setOficial(oficialVacio); setConsulta({ tipo: 'error', texto: r.mensaje });
+      setValidado(false); setOficial(oficialVacio);
+      setPermiteAlta(r.estado === 'noPadron'); setPrevio(r.estado === 'noPadron' ? r.previo ?? null : null);
+      setConsulta({ tipo: 'error', texto: r.mensaje });
     }
   });
+
+  const abrirAlta = () => {
+    setModoAlta(true); setResultado(null);
+    if (previo) setAlta({ ...altaVacia, ...previo });
+    if (!deps.length) dependenciasParaAlta().then(setDeps).catch(() => setDeps([]));
+  };
 
   const faltanPolicia = [
     !validado && 'validar tus datos con el padrón',
     celular.replace(/\D/g, '').length < 8 && 'WhatsApp',
     !EMAIL.test(email.trim()) && 'email',
+  ].filter(Boolean) as string[];
+
+  const faltanAlta = [
+    !alta.jerarquia && 'jerarquía', alta.apellido.trim().length < 2 && 'apellido', alta.nombre.trim().length < 2 && 'nombre',
+    !depAlta && 'dependencia actual', celular.replace(/\D/g, '').length < 8 && 'WhatsApp', !EMAIL.test(email.trim()) && 'email',
   ].filter(Boolean) as string[];
 
   const faltanExterno = [
@@ -67,16 +98,23 @@ export function Inscribir({ cursoId, aceptaExternos }: { cursoId: string; acepta
   ].filter(Boolean) as string[];
 
   const enviarPolicia = () => empezarEnvio(async () => setResultado(await inscribirseCompleto(cursoId, { legajo, dni, celular, email })));
+  const enviarAlta = () => empezarEnvio(async () => setResultado(await solicitarAltaProvisoria(cursoId, {
+    legajo, dni, jerarquia: alta.jerarquia, apellido: alta.apellido, nombre: alta.nombre, dependencia: depAlta, celular, email,
+  })));
   const enviarExterno = () => empezarEnvio(async () => setResultado(await inscribirExterno(cursoId, x)));
+
+  const provisoria = via === 'policia' && modoAlta;
 
   if (resultado?.ok) {
     return (
-      <div className="panel" style={{ borderColor: via === 'externo' ? '#d97706' : '#16a34a' }}>
-        <div className="sub-titulo">{via === 'externo' ? '🕒 Solicitud recibida' : '✅ Inscripción registrada'}</div>
+      <div className="panel" style={{ borderColor: via === 'externo' || provisoria ? '#d97706' : '#16a34a' }}>
+        <div className="sub-titulo">{provisoria ? '🕒 Pre-inscripción provisoria registrada' : via === 'externo' ? '🕒 Solicitud recibida' : '✅ Inscripción registrada'}</div>
         <p>{resultado.mensaje}</p>
         {resultado.wa && <a className="btn primario" href={resultado.wa} target="_blank" rel="noreferrer">📲 Avisar a mi jefe por WhatsApp</a>}
         <p className="tenue" style={{ marginTop: 10 }}>
-          {via === 'externo' ? 'Consultá el estado desde «Mis cursos» → «Otra fuerza» con tu DNI.' : 'Podés seguir tu inscripción desde «Mis cursos» con tu legajo y DNI.'}
+          {via === 'externo' ? 'Consultá el estado desde «Mis cursos» → «Otra fuerza» con tu DNI.'
+            : provisoria ? 'Podés ver el estado desde «Mis cursos» con tu legajo y DNI: aparece como «Pendiente de verificación de padrón».'
+            : 'Podés seguir tu inscripción desde «Mis cursos» con tu legajo y DNI.'}
         </p>
       </div>
     );
@@ -101,9 +139,20 @@ export function Inscribir({ cursoId, aceptaExternos }: { cursoId: string; acepta
       {via === v ? '● ' : '○ '}{titulo}
     </button>
   );
+  const contacto = (
+    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+      {campo('WhatsApp (celular)', <input type="tel" inputMode="tel" autoComplete="tel" value={celular} onChange={(e) => setCelular(e.target.value)} placeholder="3815123456" />, 'Con código de área, sin 0 ni 15.')}
+      {campo('Email', <input type="email" inputMode="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="nombre@correo.com" />)}
+    </div>
+  );
 
   return (
-    <form className="panel" noValidate onSubmit={(e) => { e.preventDefault(); if (via === 'policia' ? !faltanPolicia.length : !faltanExterno.length) (via === 'policia' ? enviarPolicia : enviarExterno)(); }}>
+    <form className="panel" noValidate onSubmit={(e) => {
+      e.preventDefault();
+      if (via === 'policia') {
+        if (modoAlta) { if (!faltanAlta.length) enviarAlta(); } else if (!faltanPolicia.length) enviarPolicia();
+      } else if (!faltanExterno.length) enviarExterno();
+    }}>
       <div className="sub-titulo">✍️ Inscribirme</div>
       <div role="radiogroup" aria-label="¿A qué fuerza pertenecés?" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
         {opcion('policia', 'Policía de Tucumán')}
@@ -123,7 +172,47 @@ export function Inscribir({ cursoId, aceptaExternos }: { cursoId: string; acepta
           </button>
           {consulta && aviso(consulta)}
 
-          {validado && (
+          {permiteAlta && !modoAlta && (
+            <div className="aviso" style={{ margin: '8px 0', border: '1px solid #d97706' }}>
+              <p style={{ margin: '0 0 8px' }}>
+                {previo
+                  ? '🕒 Ya pediste tu alta y está pendiente de verificación. Podés inscribirte a este curso de forma provisoria.'
+                  : 'Si sos personal de la Policía de Tucumán y todavía no estás cargado en el padrón, podés pedir tu alta y quedar pre-inscripto de forma provisoria. Un responsable verificará tu identidad antes de confirmar tu cupo.'}
+              </p>
+              <button type="button" className="btn chico primario" onClick={abrirAlta}>📝 Solicitar alta en padrón e inscripción provisoria</button>
+            </div>
+          )}
+
+          {modoAlta && (
+            <>
+              <hr style={{ border: 0, borderTop: '1px solid var(--borde, #e2e8f0)', margin: '14px 0' }} />
+              <p className="aviso" style={{ margin: '0 0 10px' }}>
+                🕒 <b>Inscripción provisoria.</b> Tus datos quedan pendientes de verificación y <b>no ocupan cupo</b> hasta que la D.G.I.I., tu escuela o tu jefe confirmen tu identidad. Cargá tus datos tal como figuran en tu legajo.
+              </p>
+              {previo && <p className="tenue" style={{ margin: '0 0 8px' }}>🔒 Tus datos de alta ya están registrados; solo podés actualizar tu contacto.</p>}
+              {campo('Jerarquía', previo ? bloqueado(alta.jerarquia) : (
+                <select value={alta.jerarquia} onChange={(e) => ponerAlta('jerarquia', e.target.value)}>
+                  <option value="">Elegí tu jerarquía…</option>
+                  {Object.keys(JERARQUIAS).filter((j) => !['Cadete', 'Aspirante', 'Civil'].includes(j)).map((j) => <option key={j}>{j}</option>)}
+                </select>))}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                {campo('Apellido', previo ? bloqueado(alta.apellido) : <input autoComplete="family-name" value={alta.apellido} onChange={(e) => ponerAlta('apellido', e.target.value)} maxLength={80} />)}
+                {campo('Nombre', previo ? bloqueado(alta.nombre) : <input autoComplete="given-name" value={alta.nombre} onChange={(e) => ponerAlta('nombre', e.target.value)} maxLength={80} />)}
+              </div>
+              {campo('Dependencia actual', previo ? bloqueado(alta.dependencia) : (
+                <>
+                  <select value={alta.dependencia} onChange={(e) => ponerAlta('dependencia', e.target.value)}>
+                    <option value="">Elegí tu dependencia…</option>
+                    {deps.map((d) => <option key={d} value={d}>{d}</option>)}
+                    <option value={OTRA}>Otra (no figura en la lista)</option>
+                  </select>
+                  {alta.dependencia === OTRA && <input style={{ marginTop: 6 }} value={alta.otraDep} onChange={(e) => ponerAlta('otraDep', e.target.value)} maxLength={120} placeholder="Escribí el nombre de tu dependencia" />}
+                </>))}
+              {contacto}
+            </>
+          )}
+
+          {validado && !modoAlta && (
             <>
               <hr style={{ border: 0, borderTop: '1px solid var(--borde, #e2e8f0)', margin: '14px 0' }} />
               {oficial.apellido && (
@@ -137,19 +226,18 @@ export function Inscribir({ cursoId, aceptaExternos }: { cursoId: string; acepta
                   {campo('Dependencia', bloqueado(oficial.dependencia), undefined, false)}
                 </>
               )}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                {campo('WhatsApp (celular)', <input type="tel" inputMode="tel" autoComplete="tel" value={celular} onChange={(e) => setCelular(e.target.value)} placeholder="3815123456" />, 'Con código de área, sin 0 ni 15.')}
-                {campo('Email', <input type="email" inputMode="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="nombre@correo.com" />)}
-              </div>
+              {contacto}
             </>
           )}
 
           {resultado && !resultado.ok && <p className="aviso error" role="alert">⛔ {resultado.mensaje}</p>}
-          {validado && faltanPolicia.length > 0 && <p className="tenue" style={{ fontSize: 12.5 }}>Falta: {faltanPolicia.join(', ')}.</p>}
-          <button className="btn primario" style={{ width: '100%', marginTop: 6 }} disabled={enviando || faltanPolicia.length > 0}>
-            {enviando ? 'Enviando…' : '✍️ Confirmar inscripción'}
+          {modoAlta
+            ? faltanAlta.length > 0 && <p className="tenue" style={{ fontSize: 12.5 }}>Falta: {faltanAlta.join(', ')}.</p>
+            : validado && faltanPolicia.length > 0 && <p className="tenue" style={{ fontSize: 12.5 }}>Falta: {faltanPolicia.join(', ')}.</p>}
+          <button className="btn primario" style={{ width: '100%', marginTop: 6 }} disabled={enviando || (modoAlta ? faltanAlta.length > 0 : faltanPolicia.length > 0)}>
+            {enviando ? 'Enviando…' : modoAlta ? '📝 Solicitar alta e inscripción provisoria' : '✍️ Confirmar inscripción'}
           </button>
-          <p className="tenue" style={{ fontSize: 12, marginTop: 8 }}>Al confirmar solo se actualizan tu WhatsApp y email (y tu legajo si ascendiste).</p>
+          {!modoAlta && <p className="tenue" style={{ fontSize: 12, marginTop: 8 }}>Al confirmar solo se actualizan tu WhatsApp y email (y tu legajo si ascendiste).</p>}
         </>
       ) : (
         <>

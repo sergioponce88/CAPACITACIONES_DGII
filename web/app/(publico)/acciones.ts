@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { usuarioDelLink } from '@/lib/acreditacion';
-import { CAMPOS_CURSO, type Curso, EN_CARTELERA, GRUPOS_POR_PUBLICO, type Publico } from '@/lib/catalogos';
+import { CAMPOS_CURSO, type Curso, EN_CARTELERA, GRUPOS_POR_PUBLICO, JERARQUIAS, type Publico } from '@/lib/catalogos';
 import { auditar, db } from '@/lib/datos';
 import { hoyISO, limpiarDoc } from '@/lib/formato';
 import { type LinkCarga, refToken, tokenValido, vaDirectoADGII, vigente } from '@/lib/links';
@@ -47,12 +47,17 @@ export async function inscribirse(cursoId: string, legajo: string, dni: string) 
 // ── Inscripción pública completa: datos de contacto y destino actual ──────────────────────────────────────────────
 // Policía de Tucumán: el efectivo SOLO aporta legajo, DNI y sus datos de contacto. Los datos oficiales salen del padrón («personal»).
 export type DatosInscripcion = { legajo: string; dni: string; celular: string; email: string };
+export type PrevioAlta = { jerarquia: string; apellido: string; nombre: string; dependencia: string };
 export type ConsultaEfectivo =
-  | { estado: 'faltan' | 'noPadron' | 'error'; mensaje: string }
+  | { estado: 'faltan' | 'error'; mensaje: string }
+  | { estado: 'noPadron'; mensaje: string; previo?: PrevioAlta }
   | { estado: 'ascenso'; mensaje: string }
   | { estado: 'encontrado'; mensaje: string; datos: { jerarquia: string; apellido: string; nombre: string; dependencia: string; celular: string; email: string } };
 
 const MSG_NO_PADRON = 'No figurás en el padrón activo de la Policía de Tucumán. Solicitá tu carga a tu dependencia o a la D.G.I.I.';
+
+const MSG_ALTA_RECHAZADA = 'Tu solicitud de alta en el padrón no fue aprobada. Consultá en tu dependencia o en la D.G.I.I.';
+const MSG_ALTA_GENERICO = 'No pudimos registrar tu solicitud con esos datos. Comunicate con tu dependencia o con la D.G.I.I.';
 
 const sinTildes = (v: string) => v.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 const texto = (v: unknown, max = 80) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -84,7 +89,19 @@ async function validarPadron(legajoIn: string, dniIn: string): Promise<Validacio
 /** Consulta rápida: valida contra el padrón y devuelve la ficha oficial (solo lectura) para mostrarla bloqueada en el formulario */
 export async function consultarEfectivo(legajo: string, dni: string): Promise<ConsultaEfectivo> {
   const v = await validarPadron(legajo, dni);
-  if ('error' in v) return { estado: !limpiarDoc(legajo) || !limpiarDoc(dni) ? 'faltan' : v.error === MSG_NO_PADRON ? 'noPadron' : 'error', mensaje: v.error };
+  if ('error' in v) {
+    if (!limpiarDoc(legajo) || !limpiarDoc(dni)) return { estado: 'faltan', mensaje: v.error };
+    if (v.error !== MSG_NO_PADRON) return { estado: 'error', mensaje: v.error };
+    // No figura activo: puede tener un alta provisoria propia pendiente (o rechazada). Con otro caso, ofrece pedir el alta.
+    const { data: alta } = await db().from('personal').select('*').eq('legajo', limpiarDoc(legajo)).eq('dni', limpiarDoc(dni)).maybeSingle();
+    const a = (alta ?? null) as any;
+    const origen = String(a?.origen ?? '').toLowerCase();
+    if (a && origen === 'autoinscripcion_rechazada') return { estado: 'error', mensaje: MSG_ALTA_RECHAZADA };
+    if (a && origen === 'autoinscripcion_pendiente' && a.verificado === false) {
+      return { estado: 'noPadron', mensaje: v.error, previo: { jerarquia: a.jerarquia ?? '', apellido: a.apellido ?? '', nombre: a.nombre ?? '', dependencia: a.dependencia ?? '' } };
+    }
+    return { estado: 'noPadron', mensaje: v.error };
+  }
   if (v.ascenso) {
     // Con el legajo viejo no se muestra ningún dato: solo se avisa que se actualizará
     return { estado: 'ascenso', mensaje: `Tu DNI figura activo en el padrón con otro legajo. Al inscribirte actualizamos tu legajo a ${limpiarDoc(legajo)}; tu jerarquía y destino los mantiene tu dependencia.` };
@@ -157,11 +174,104 @@ export async function inscribirseCompleto(cursoId: string, d: DatosInscripcion) 
   return { ok: true, mensaje: `Listo, ${p.jerarquia ?? ''} ${p.apellido}. Tu solicitud quedó registrada: falta el aval de tu jefe y la confirmación de la escuela.${extra}`, wa };
 }
 
+// ── Alta provisoria: efectivo de la Policía de Tucumán que todavía no está cargado en el padrón ──────────────────────────────────────
+// Se guarda en «personal» como INACTIVO, verificado = false y origen = 'autoinscripcion_pendiente' (no entra al padrón activo ni pasa el
+// blindaje de inscripción hasta que D.G.I.I. / la escuela / el jefe verifiquen su identidad). Su inscripción queda en
+// PENDIENTE_PADRON: no ocupa cupo ni genera pedido de aval hasta ser verificada.
+export type DatosAlta = { legajo: string; dni: string; jerarquia: string; apellido: string; nombre: string; dependencia: string; celular: string; email: string };
+
+/** Nombres de dependencias para elegir la dependencia actual en el pedido de alta */
+export async function dependenciasParaAlta(): Promise<string[]> {
+  const { data } = await db().from('dependencias').select('nombre, tipo, activa').eq('activa', true).order('nombre');
+  return ((data ?? []) as any[]).filter((d) => d.tipo !== 'externo').map((d) => String(d.nombre));
+}
+
+export async function solicitarAltaProvisoria(cursoId: string, d: DatosAlta) {
+  const legajo = limpiarDoc(d.legajo), dni = limpiarDoc(d.dni);
+  const jerarquia = texto(d.jerarquia, 60), apellido = texto(d.apellido), nombre = texto(d.nombre), dependencia = texto(d.dependencia, 120);
+  const celular = String(d.celular ?? '').replace(/\D/g, ''), email = texto(d.email, 120).toLowerCase();
+  const faltan: string[] = [];
+  if (!legajo) faltan.push('legajo');
+  if (dni.length < 6) faltan.push('DNI');
+  if (!Object.keys(JERARQUIAS).includes(jerarquia)) faltan.push('jerarquía');
+  if (apellido.length < 2) faltan.push('apellido');
+  if (nombre.length < 2) faltan.push('nombre');
+  if (!dependencia) faltan.push('dependencia actual');
+  if (faltan.length) return { ok: false, mensaje: `Completá los datos obligatorios: ${faltan.join(', ')}.` };
+  if (celular.length < 8 || celular.length > 15) return { ok: false, mensaje: 'El WhatsApp debe tener entre 8 y 15 dígitos (con código de área, sin 0 ni 15).' };
+  if (!emailValido(email)) return { ok: false, mensaje: 'El email no es válido.' };
+
+  // 1) Debe seguir sin figurar en el padrón activo (si figura, usa el flujo validado)
+  const v = await validarPadron(legajo, dni);
+  if (!('error' in v)) return { ok: false, mensaje: 'Ya figurás en el padrón activo: usá «Validar con el padrón» para inscribirte.' };
+  if (v.error !== MSG_NO_PADRON) return { ok: false, mensaje: MSG_ALTA_GENERICO };
+
+  // 2) No puede haber otra ficha con ese legajo o DNI (en ningún estado), salvo su propia solicitud pendiente. Mensaje genérico: no revela qué dato choca.
+  const { data: porLegajo } = await db().from('personal').select('legajo, dni, origen, verificado').eq('legajo', legajo);
+  const { data: porDni } = await db().from('personal').select('legajo, dni, origen, verificado').eq('dni', dni);
+  const previas = [...new Map([...((porLegajo ?? []) as any[]), ...((porDni ?? []) as any[])].map((x) => [String(x.legajo), x])).values()];
+  const propia = previas.length === 1 && String(previas[0].legajo) === legajo && limpiarDoc(previas[0].dni) === dni
+    && String(previas[0].origen ?? '').toLowerCase() === 'autoinscripcion_pendiente' && previas[0].verificado === false;
+  if (previas.length && !propia) return { ok: false, mensaje: MSG_ALTA_GENERICO };
+
+  // 3) Curso: abierto, voluntario y apto para esta jerarquía (se controla antes de escribir nada)
+  const { data: c } = await db().from('cursos').select('*').eq('id', cursoId).maybeSingle();
+  if (!c) return { ok: false, mensaje: 'El curso no existe.' };
+  const e = etiquetaCartelera(c as Curso, hoyISO());
+  if (c.caracter !== 'Voluntario' || !EN_CARTELERA.includes(c.estado) || !e.abierta) return { ok: false, mensaje: 'La inscripción a este curso no está abierta.' };
+  const motivo = puedeInscribirse(c as Curso, { legajo, dni, jerarquia, apellido, nombre, dependencia, celular, email, activo: true } as any, hoyISO());
+  if (motivo) return { ok: false, mensaje: motivo };
+  const { data: ya } = await db().from('inscripciones').select('id').eq('curso_id', cursoId).eq('legajo', legajo).maybeSingle();
+  if (ya) return { ok: false, mensaje: 'Ya figurás inscripto en este curso.' };
+
+  // 4) Alta provisoria (o actualización de contacto si ya la había pedido) + inscripción pendiente de verificación
+  const ahora = new Date().toISOString();
+  const falloSql = (m: string) => /origen|verificado|estado_check|check constraint/i.test(m)
+    ? 'Falta ejecutar en Supabase el SQL supabase/0011_chat_interno.sql (alta provisoria). Avisá a la D.G.I.I.' : m;
+  if (propia) {
+    await db().from('personal').update({ celular, email, actualizado: ahora }).eq('legajo', legajo);
+  } else {
+    const { error } = await db().from('personal').insert({
+      legajo, dni, jerarquia, apellido, nombre, dependencia, celular, email,
+      activo: false, verificado: false, origen: 'autoinscripcion_pendiente', actualizado: ahora,
+    });
+    if (error) return { ok: false, mensaje: `No se pudo registrar la solicitud: ${falloSql(error.message)}` };
+  }
+  const { error: eIns } = await db().from('inscripciones').insert({ curso_id: cursoId, legajo, via: 'AUTO', estado: 'PENDIENTE_PADRON', usuario: `autoinscripción provisoria ${legajo}` });
+  if (eIns) {
+    if (!propia) await db().from('personal').delete().eq('legajo', legajo).eq('origen', 'autoinscripcion_pendiente');
+    return { ok: false, mensaje: eIns.message.includes('duplicate') ? 'Ya figurás inscripto en este curso.' : `No se pudo registrar la inscripción: ${falloSql(eIns.message)}` };
+  }
+  await auditar(`legajo ${legajo}`, 'alta provisoria · solicitud', `${jerarquia} ${apellido}, ${nombre} · DNI ${dni} · ${dependencia} · ${c.nombre}`, {
+    entidad: 'personal', entidad_id: legajo, datos: { dni, dependencia, curso_id: cursoId, curso: c.nombre, reutiliza_alta: propia },
+  });
+  revalidatePath('/gestion/personal');
+  revalidatePath(`/gestion/curso/${cursoId}`);
+  return {
+    ok: true,
+    mensaje: `Recibimos tu pedido, ${jerarquia} ${apellido}. Quedaste pre-inscripto de forma provisoria: la D.G.I.I. o tu escuela verificará tu identidad antes de confirmar tu cupo, que por ahora no está asegurado.`,
+  };
+}
+
+/** Mis cursos de quien pidió un alta provisoria: solo sus pre-inscripciones; no habilita nuevas inscripciones hasta ser verificado */
+async function consultaProvisoria(legajo: string, dni: string): Promise<RespuestaMisCursos | null> {
+  const { data: alta } = await db().from('personal').select('*').eq('legajo', legajo).eq('dni', dni).maybeSingle();
+  const a = (alta ?? null) as any;
+  if (!a) return null;
+  const origen = String(a.origen ?? '').toLowerCase();
+  if (origen === 'autoinscripcion_rechazada') return { error: MSG_ALTA_RECHAZADA };
+  if (origen !== 'autoinscripcion_pendiente' || a.verificado !== false) return null;
+  const { data } = await db().from('inscripciones')
+    .select('id, legajo, estado, nota, motivo, curso_id, curso:cursos(id, nombre, fecha_inicio, fecha_fin, horario, lugar, escuela, modalidad)')
+    .eq('legajo', legajo).order('creado_at', { ascending: false });
+  return { provisoria: true, persona: `${a.jerarquia ?? ''} ${a.apellido ?? ''}, ${a.nombre ?? ''}`.trim(), dependencia: a.dependencia ?? '', lista: (data ?? []) as any[], abiertos: [] };
+}
+
 export type CursoAbierto = { id: string; nombre: string; fecha_inicio: string; fecha_fin: string; escuela: string; lugar: string | null; modalidad: string | null };
 export type RespuestaMisCursos =
   | { error: string }
-  | { externa?: false; persona: string; dependencia: string; lista: any[]; abiertos: CursoAbierto[] }
-  | { externa: true; persona: string; dependencia: string; lista: any[]; abiertos: CursoAbierto[] };
+  | { externa?: false; provisoria?: boolean; persona: string; dependencia: string; lista: any[]; abiertos: CursoAbierto[] }
+  | { externa: true; provisoria?: false; persona: string; dependencia: string; lista: any[]; abiertos: CursoAbierto[] };
 
 /**
  * Mis cursos.
@@ -186,7 +296,11 @@ export async function misCursos(dni: string, legajo = '', canal: 'policia' | 'ex
   const lg = limpiarDoc(legajo);
   if (!lg) return { error: 'Ingresá tu DNI y tu legajo.' };
   const v = await validarPadron(lg, dn);
-  if ('error' in v) return { error: v.error };
+  if ('error' in v) {
+    // ¿Alta provisoria propia pendiente de verificación (o rechazada)? Solo se muestra lo que pidió; no se habilita nada más.
+    const prov = v.error === MSG_NO_PADRON ? await consultaProvisoria(lg, dn) : null;
+    return prov ?? { error: v.error };
+  }
   if (v.ascenso) return { error: 'El legajo no coincide con el que figura en el padrón. Si ascendiste, se actualiza al inscribirte en un curso o a través de tu dependencia o la D.G.I.I.' };
   const p = v.p;
   const { data: filas } = await db().from('personal').select('legajo').eq('dni', dn);

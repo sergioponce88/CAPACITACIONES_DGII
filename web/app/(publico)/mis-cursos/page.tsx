@@ -26,7 +26,7 @@ export default function MisCursos() {
       <form className="panel" onSubmit={(e) => { e.preventDefault(); empezar(async () => {
           const r = await misCursos(dni, legajo, canal);
           setRes(r);
-          if ('persona' in r && !r.externa) recordarConsulta(r.persona); // la franja superior saluda por el nombre un rato
+          if ('persona' in r && !r.externa && !r.provisoria) recordarConsulta(r.persona); // la franja superior saluda por el nombre un rato
         }); }}>
         <div role="radiogroup" aria-label="¿A qué fuerza pertenecés?" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
           <button type="button" role="radio" aria-checked={canal === 'policia'} className={`btn ${canal === 'policia' ? 'primario' : ''}`} style={{ flex: 1 }} onClick={() => cambiar('policia')}>
@@ -68,6 +68,11 @@ export default function MisCursos() {
         <>
           <div className="panel">
             <b>{res.persona}</b> <span className="tenue">· {res.dependencia}</span>
+            {res.provisoria && (
+              <div className="aviso" style={{ margin: '8px 0', border: '1px solid #d97706' }} role="status">
+                🕒 <b>Tu alta en el padrón está pendiente de verificación.</b> Tus pre-inscripciones figuran como «Pendiente de verificación de padrón» y todavía no ocupan cupo: la D.G.I.I. o tu escuela confirmará tu identidad.
+              </div>
+            )}
             {!res.lista.length && <div className="vacio">No tenés inscripciones registradas.</div>}
             {res.lista.map((i: any) => (
               <div key={i.id} className="tarjeta" style={{ marginTop: 10 }}>
@@ -81,7 +86,7 @@ export default function MisCursos() {
           </div>
           <div className="panel">
             <div className="sub-titulo">✍️ Cursos abiertos para inscribirte</div>
-            {!res.abiertos.length && <p className="tenue">Por ahora no hay cursos con inscripción abierta disponibles para vos.</p>}
+            {!res.abiertos.length && <p className="tenue">{res.provisoria ? 'Podrás inscribirte a otros cursos cuando se verifique tu alta en el padrón.' : 'Por ahora no hay cursos con inscripción abierta disponibles para vos.'}</p>}
             {res.abiertos.map((c) => (
               <div key={c.id} className="tarjeta" style={{ marginTop: 10 }}>
                 <div className="arriba"><b>{c.nombre}</b>
