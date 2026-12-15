@@ -1,4 +1,4 @@
-/** PDF de la ficha del curso y del acta de notificación (pdf-lib, en el servidor). */
+/** PDF de la ficha del curso, del acta de notificación y del comprobante de propuesta (pdf-lib: corre en el servidor y también en el navegador). */
 import { PDFDocument, type PDFFont, type PDFPage, rgb, StandardFonts } from 'pdf-lib';
 import { type Curso, INSTITUCION, SISTEMA } from './catalogos';
 import { fecha, fechaHora } from './formato';
@@ -103,6 +103,37 @@ export async function pdfFicha(c: Curso) {
     h.tabla([150, 130, 120, 95], [['Nombre', 'Título / función', 'Organismo', 'Contacto'],
       ...c.docentes.map((d) => [d.nombre, d.titulo ?? '', d.organismo ?? '', d.contacto ?? ''])], { cabecera: true });
   }
+  return h.doc.save();
+}
+
+export type ComprobanteDatos = {
+  ciclo: string | number;
+  /** Pares [etiqueta, valor] del bloque de recepción (código, estado, dependencia, referente…) */
+  recepcion: string[][];
+  /** Secciones de la ficha: cada fila es [etiqueta, valor] */
+  secciones: { sec: string; filas: string[][] }[];
+};
+
+/** Comprobante oficial de propuesta de capacitación (A4). Se genera en el navegador, sin pasar por el servidor. */
+export async function pdfComprobante(d: ComprobanteDatos) {
+  const h = await Hoja.crear(595.28, 841.89);
+  h.encabezado('COMPROBANTE OFICIAL DE PROPUESTA DE CAPACITACIÓN', `Plan Anual de Capacitación ${d.ciclo}`);
+  h.titulo('Recepción de la propuesta');
+  h.tabla([150, 345], [...d.recepcion.map(([k, v]) => [k, v || '—']), ['Fecha y hora de emisión', fechaHora(new Date().toISOString())]]);
+  for (const s of d.secciones) {
+    if (!s.filas.length) continue;
+    h.titulo(s.sec);
+    const largo = (v: string) => (v ?? '').length > 160 || (v ?? '').includes('\n');
+    const cortas = s.filas.filter(([, v]) => !largo(v));
+    if (cortas.length) h.tabla([150, 345], cortas.map(([k, v]) => [k, v || '—']));
+    for (const [k, v] of s.filas.filter(([, v]) => largo(v))) {
+      h.y -= 4;
+      h.parrafo(k, 9, h.b);
+      h.parrafo(v);
+    }
+  }
+  h.y -= 12;
+  h.parrafo('Este comprobante es una constancia de la carga realizada. La propuesta queda sujeta a revisión y aprobación por parte de la D.G.I.I.', 8.5);
   return h.doc.save();
 }
 

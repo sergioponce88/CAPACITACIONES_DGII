@@ -37,7 +37,6 @@ const gruposDe = (p: string) => (GP[p] ?? [...GRUPOS]) as string[];
 const misma = (a: string[] = [], b: string[] = []) => a.length === b.length && [...a].sort().join('|') === [...b].sort().join('|');
 
 const dmy = (v?: string | null) => (v ? v.slice(0, 10).split('-').reverse().join('/') : '—');
-const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m] as string));
 
 /** El horario se guarda como texto: «08:00 a 12:00 · Lun, Mar» (los días son opcionales) */
 function leerHorario(h?: string | null) {
@@ -122,27 +121,45 @@ function textoWhatsApp(c: Datos, hd: number, para: string, quien: string) {
   ].join('\n');
 }
 
-function htmlComprobante(c: Datos, hd: number, dias: number, para: string, quien: string) {
-  const secs = filasFicha(c, hd, dias).map((s) => s.filas.length
-    ? `<h2>${esc(s.sec)}</h2><table>${s.filas.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v || '—').replace(/\n/g, '<br>')}</td></tr>`).join('')}</table>` : '').join('');
-  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Propuesta ${esc(c.nombre)}</title>
-<style>body{font-family:Arial,Helvetica,sans-serif;max-width:780px;margin:24px auto;padding:0 16px;color:#111}header{border-bottom:3px solid #0077b6;padding-bottom:10px;margin-bottom:6px}
-header small{color:#555;text-transform:uppercase;letter-spacing:.06em}h1{font-size:1.35rem;margin:4px 0}h2{font-size:1rem;color:#0077b6;margin:18px 0 6px;border-bottom:1px solid #ccd}
-table{width:100%;border-collapse:collapse}th{width:30%;text-align:left;vertical-align:top;padding:6px 8px;background:#f3f6fb;font-size:.85rem}td{padding:6px 8px;font-size:.92rem;border-bottom:1px solid #e5e9f0}
-footer{margin-top:22px;font-size:.8rem;color:#555;border-top:1px solid #ccd;padding-top:8px}@media print{body{margin:0}}</style></head><body>
-<header><small>Policía de Tucumán · D.G.I.I. · Plan Anual de Capacitación ${esc(c.ciclo)}</small><h1>${esc(c.nombre)}</h1></header>${secs}
-<footer>${quien ? `Presentada por ${esc(quien)}. ` : ''}${para ? `Destino: ${esc(para)}. ` : ''}Comprobante generado el ${esc(new Date().toLocaleString('es-AR'))}. Es una constancia de la carga: la propuesta queda sujeta a revisión y aprobación.</footer></body></html>`;
+/** Comprobante oficial en PDF real (A4): se arma en el navegador con pdf-lib y se descarga directo, también desde el celular */
+async function descargarComprobantePdf(c: Datos, hd: number, dias: number, para: string, quien: string, codigo?: string) {
+  const { pdfComprobante } = await import('@/lib/pdf'); // carga diferida: pdf-lib solo se baja al tocar el botón
+  const texto = (v: unknown) => String(v ?? '');
+  const bytes = await pdfComprobante({
+    ciclo: c.ciclo ?? '',
+    recepcion: [
+      ['Código de recepción', codigo === undefined ? 'Se asigna al enviar la propuesta' : codigo ? `CAP-${c.ciclo ?? ''}-${codigo.replace(/-/g, '').slice(0, 8).toUpperCase()}` : 'Registrada'],
+      ['Estado', codigo === undefined ? 'Vista previa – la propuesta aún no fue enviada' : 'Recibida – pendiente de revisión y aprobación'],
+      ['Dependencia que propone', texto(c.propone || quien)],
+      ['Escuela emisora / destino', texto(para || c.escuela)],
+      ['Referente que cargó', texto(quien)],
+      ['Curso', `${texto(c.nombre)}${c.edicion ? ` (${c.edicion})` : ''}`],
+      ['Modalidad', texto(c.modalidad)],
+      ['Público destinatario', (c.destinatarios ?? []).join(', ')],
+      ['Fechas', `${dmy(c.fecha_inicio)} al ${dmy(c.fecha_fin)}`],
+      ['Carga horaria', `${c.horas ?? 0} hs reloj${hd ? ` · ${hd} hs por día (${dias} días ${c.internado ? 'corridos' : 'hábiles'})` : ''}`],
+    ],
+    secciones: filasFicha(c, hd, dias).map((s) => ({ sec: s.sec, filas: s.filas.map(([k, v]) => [texto(k), texto(v)]) })),
+  });
+  const blob = new Blob([new Uint8Array(bytes)], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `Comprobante-propuesta-${(c.nombre ?? 'curso').normalize('NFD').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 50) || 'curso'}.pdf`;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  if (!('download' in a)) window.open(url, '_blank'); // navegadores móviles viejos sin atributo download
+  else a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
-function FichaOficial({ c, hd, dias, para, quien, alEditar }: { c: Datos; hd: number; dias: number; para: string; quien: string; alEditar?: (n: number) => void }) {
-  const descargar = () => {
-    const blob = new Blob([htmlComprobante(c, hd, dias, para, quien)], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Propuesta-${(c.nombre ?? 'curso').normalize('NFD').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 50) || 'curso'}.html`;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
+function FichaOficial({ c, hd, dias, para, quien, codigo, alEditar }: { c: Datos; hd: number; dias: number; para: string; quien: string; codigo?: string; alEditar?: (n: number) => void }) {
+  const [generando, setGenerando] = useState(false);
+  const [falla, setFalla] = useState('');
+  const descargar = async () => {
+    setGenerando(true); setFalla('');
+    try { await descargarComprobantePdf(c, hd, dias, para, quien, codigo); } catch { setFalla('No se pudo generar el PDF. Probá de nuevo.'); } finally { setGenerando(false); }
   };
   const compartir = () => window.open(`https://wa.me/?text=${encodeURIComponent(textoWhatsApp(c, hd, para, quien))}`, '_blank', 'noopener');
   return (
@@ -161,9 +178,10 @@ function FichaOficial({ c, hd, dias, para, quien, alEditar }: { c: Datos; hd: nu
         ))}
       </article>
       <div className="g-acciones">
-        <button type="button" className="g-btn" onClick={descargar}>⬇️ Descargar comprobante</button>
+        <button type="button" className="g-btn" disabled={generando} onClick={descargar}>{generando ? 'Generando PDF…' : '⬇️ Descargar comprobante (PDF)'}</button>
         <button type="button" className="g-btn" onClick={compartir}>📲 Compartir por WhatsApp</button>
       </div>
+      {falla && <Alerta nivel="rojo">{falla}</Alerta>}
     </div>
   );
 }
@@ -280,7 +298,7 @@ export function FormCurso({
       <div className="guia">
         <div className="g-tarjeta">
           <Alerta nivel="ok"><b>¡Propuesta enviada!</b> Quedó registrada{destinoEnvio ? ` y llegó a ${destinoEnvio}` : ''}. Guardá el comprobante.</Alerta>
-          <FichaOficial c={hecho.c} hd={hd} dias={dias} para={destinoEnvio} quien={solicitante} />
+          <FichaOficial c={hecho.c} hd={hd} dias={dias} para={destinoEnvio} quien={solicitante} codigo={hecho.r.id ?? ''} />
           <div className="g-nav">
             <span />
             <button type="button" className="g-btn primario" onClick={() => {
