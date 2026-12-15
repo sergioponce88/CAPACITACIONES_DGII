@@ -71,7 +71,7 @@ function Tarjeta({ c }: { c: ItemCartelera }) {
       <div className="cz-fecha">{c.dia ? <><b>{c.dia}</b><span>{c.mes}</span></> : <span>s/f</span>}</div>
       <div>
         <Link href={`/curso/${c.id}`} aria-label={`Ver ${c.nombre}`} tabIndex={-1}>
-          <BannerCurso banner={c.banner} nombre={c.nombre} escuela={c.escuela} area={c.area} tipo={c.tipo} caracter={c.caracter} rango={c.rango} horas={c.horas} variante="tarjeta" />
+          <BannerCurso banner={c.banner} nombre={c.nombre} escuela={c.escuela} area={c.area} tipo={c.tipo} caracter={c.caracter} rango={c.rango} lugar={c.lugar} horas={c.horas} variante="tarjeta" />
         </Link>
         <div className="cz-badges">
           <Caracter valor={c.caracter} />

@@ -16,11 +16,16 @@ export default async function Plan({ searchParams }: { searchParams: Promise<{ c
   const deps = await dependencias();
   const { data } = await db().from('cursos').select('*').eq('ciclo', ciclo).not('estado', 'in', '(BORRADOR,RECHAZADO)').order('fecha_inicio');
   const visible = (c: any) => s.esGestion || [c.escuela, c.propone].includes(s.mia);
+  // Cursos que empiezan este ciclo (los números de horas y plazas se cuentan solo en el año de inicio)
   const cursos = ((data ?? []) as (Curso & { id: string; estado: string })[]).filter(visible);
   const filas = (await planAprobado(ciclo)).filter((f) => visible(f.c));
   const porId = new Map(filas.map((f) => [f.c.id as string, f]));
+  // Carreras plurianuales de ciclos anteriores que siguen cursándose este año («Año 2 de 3»…)
+  const heredadas = filas.filter((f) => f.cursada?.continuacion);
+  const cronograma = [...cursos, ...heredadas.map((f) => f.c as Curso & { id: string; estado: string })];
   const decide = decideDGII(s);
   const retorno = `/gestion/plan?ciclo=${ciclo}`;
+  const qPlan = `ciclo=${ciclo}`;
 
   const horas = cursos.reduce((a, c) => a + Number(c.horas || 0), 0);
   const cupo = cursos.reduce((a, c) => a + Number(c.cupo || 0), 0);
@@ -40,17 +45,17 @@ export default async function Plan({ searchParams }: { searchParams: Promise<{ c
   return (
     <>
       <div className="cabecera">
-        <div><h1>Plan Anual de Capacitación {ciclo}</h1><p>Se arma solo con las propuestas cargadas{s.esGestion ? ' por todas las escuelas' : ''}.</p></div>
+        <div><h1>Plan Anual de Capacitación {ciclo}</h1><p>Se arma solo con las propuestas cargadas{s.esGestion ? ' por todas las escuelas' : ''}; las carreras de varios años figuran en cada año que abarcan.</p></div>
         <div className="fila" style={{ flex: 'none' }}>
           <Link className="btn chico" href={`?ciclo=${ciclo - 1}`}>← {ciclo - 1}</Link>
           <Link className="btn chico" href={`?ciclo=${ciclo + 1}`}>{ciclo + 1} →</Link>
-          <a className="btn chico" href={`/gestion/plan/indice?ciclo=${ciclo}`}>📑 Índice consolidado</a>
-          <a className="btn chico primario" href={`/gestion/plan/csv?ciclo=${ciclo}`}>⬇️ Excel (CSV)</a>
+          <a className="btn chico" href={`/gestion/plan/indice?${qPlan}`}>📑 Índice consolidado</a>
+          <a className="btn chico primario" href={`/gestion/plan/csv?${qPlan}`}>⬇️ Excel (CSV)</a>
         </div>
       </div>
       <Mensajes ok={q.ok} error={q.error} />
       <div className="grilla g4" style={{ marginBottom: 14 }}>
-        <div className="kpi"><span>Cursos</span><b>{cursos.length}</b></div>
+        <div className="kpi"><span>Cursos que empiezan en {ciclo}</span><b>{cursos.length}</b></div>
         <div className="kpi"><span>Obligatorios / voluntarios</span><b>{oblig} / {cursos.length - oblig}</b></div>
         <div className="kpi"><span>Horas reloj</span><b>{horas.toLocaleString('es-AR')}</b></div>
         <div className="kpi"><span>Plazas ofrecidas</span><b>{cupo.toLocaleString('es-AR')}</b></div>
@@ -60,6 +65,7 @@ export default async function Plan({ searchParams }: { searchParams: Promise<{ c
         <div className="kpi"><span>📢 En cartelera</span><b>{enCartelera}</b></div>
         <div className="kpi"><span>🗓️ Reservados en calendario</span><b>{reservados}</b></div>
         <div className="kpi"><span>📎 Con documento listo</span><b>{conDoc} / {filas.length}</b></div>
+        <div className="kpi"><span>🎓 Carreras de años anteriores en curso</span><b>{heredadas.length}</b></div>
       </div>
 
       <div className="panel">
@@ -72,24 +78,30 @@ export default async function Plan({ searchParams }: { searchParams: Promise<{ c
                 <tr key={f.c.id}>
                   <td>{String(f.n).padStart(2, '0')}</td>
                   <td>{f.escuela}</td>
-                  <td><Link href={`/gestion/curso/${f.c.id}`}>{f.c.nombre}{f.c.edicion ? ` · ${f.c.edicion}` : ''}</Link></td>
+                  <td>
+                    <Link href={`/gestion/curso/${f.c.id}`}>{f.cursada ? '🎓 ' : ''}{f.c.nombre}{f.c.edicion ? ` · ${f.c.edicion}` : ''}</Link>
+                    {f.cursada && (
+                      <div><span className="etiqueta celeste">{f.cursada.etiqueta}</span>
+                        {f.cursada.continuacion && <span className="tenue"> · {f.cursada.activos > 0 ? `${f.cursada.activos} cursantes activos` : 'cohorte programada'}</span>}</div>
+                    )}
+                  </td>
                   <td className="tenue" style={{ whiteSpace: 'nowrap' }}>{fecha(f.c.fecha_inicio)} al {fecha(f.c.fecha_fin)}</td>
                   <td><EstadoCurso estado={f.c.estado} /></td>
                   <td>{f.enCartelera
                     ? <span className="etiqueta">📢 En cartelera{f.enCalendario ? ' + 🗓️ calendario' : ''}</span>
-                    : <span className="etiqueta ambar">🗓️ Reservado · programado {ciclo}</span>}</td>
+                    : <span className="etiqueta ambar">🗓️ Reservado · programado {f.c.ciclo}</span>}</td>
                 </tr>
               ))}</tbody>
             </table>
           </div>
         )}
-        <p className="tenue">«En cartelera»: publicado con inscripción abierta. «Reservado»: aprobado y programado en el calendario anual {ciclo}, todavía sin publicar.</p>
+        <p className="tenue">«En cartelera»: publicado con inscripción abierta. «Reservado»: aprobado y programado en el calendario anual, todavía sin publicar. 🎓: carrera de varios años; figura en cada año que abarca mientras tenga cursantes activos.</p>
       </div>
 
       <div className="panel">
         <div className="fila" style={{ justifyContent: 'space-between' }}>
           <div className="sub-titulo" style={{ flex: 'none' }}>Documentos de los proyectos aprobados ({conDoc} de {filas.length} listos para anexar)</div>
-          <a className="btn chico" style={{ flex: 'none' }} href={`/gestion/plan/indice?ciclo=${ciclo}`}>📑 Descargar índice consolidado</a>
+          <a className="btn chico" style={{ flex: 'none' }} href={`/gestion/plan/indice?${qPlan}`}>📑 Descargar índice consolidado</a>
         </div>
         {!filas.length ? <p className="tenue">No hay proyectos aprobados.</p> : (
           <div style={{ overflowX: 'auto' }}>
@@ -98,13 +110,13 @@ export default async function Plan({ searchParams }: { searchParams: Promise<{ c
               <tbody>{filas.map((f) => (
                 <tr key={f.c.id}>
                   <td>{String(f.n).padStart(2, '0')}</td>
-                  <td>{f.escuela} · {f.c.nombre}<div className="tenue">{etiquetaDestino(f)}</div></td>
+                  <td>{f.escuela} · {f.c.nombre}<div className="tenue">{etiquetaDestino(f)}{f.cursada ? ` · ${f.cursada.etiqueta}` : ''}</div></td>
                   <td style={{ overflowWrap: 'anywhere' }}>{f.tieneDoc ? <>📎 {f.descarga}<div className="tenue">Original: {f.docNombre}{f.c.proyecto_version ? ` · v${f.c.proyecto_version}` : ''}</div></> : <span className="tenue">—</span>}</td>
                   <td>{f.tieneDoc ? <span className="etiqueta">✅ Listo para anexar{f.visado ? ' · visado' : ''}</span> : <span className="etiqueta ambar">⚠️ Sin documento</span>}</td>
                   <td>
                     {f.tieneDoc && <div className="fila" style={{ marginBottom: 4 }}>
-                      {f.pdf && <a className="btn chico" style={{ flex: 'none' }} href={`/gestion/curso/${f.c.id}/proyecto?modo=ver`} target="_blank" rel="noreferrer">👁️ Ver</a>}
-                      <a className="btn chico" style={{ flex: 'none' }} href={`/gestion/curso/${f.c.id}/proyecto`}>⬇️ Descargar</a>
+                      {f.pdf && <a className="btn chico" style={{ flex: 'none' }} href={`/gestion/curso/${f.c.id}/proyecto?modo=ver&${qPlan}`} target="_blank" rel="noreferrer">👁️ Ver</a>}
+                      <a className="btn chico" style={{ flex: 'none' }} href={`/gestion/curso/${f.c.id}/proyecto?${qPlan}`}>⬇️ Descargar</a>
                     </div>}
                     {decide && (
                       <details>
@@ -127,18 +139,20 @@ export default async function Plan({ searchParams }: { searchParams: Promise<{ c
 
       <div className="panel">
         <div className="sub-titulo">Cronograma</div>
-        {!cursos.length ? <p className="tenue">No hay cursos en este ciclo.</p> : (
+        {!cronograma.length ? <p className="tenue">No hay cursos en este ciclo.</p> : (
           <div className="gantt">
             <span />
             <div className="meses">{MESES_CORTOS.map((m) => <span key={m}>{m}</span>)}</div>
-            {cursos.map((c) => {
-              const reservado = !!porId.get(c.id)?.reservado;
+            {cronograma.map((c) => {
+              const f = porId.get(c.id);
+              const reservado = !!f?.reservado;
+              const rotulo = f?.cursada ? `🎓 ${f.cursada.etiqueta}` : '';
               return (
                 <div key={c.id} style={{ display: 'contents' }}>
-                  <Link href={`/gestion/curso/${c.id}`} title={c.nombre} style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    <span className="tenue">{sigla(deps, c.escuela)}</span> · {reservado ? '🗓️ ' : ''}{c.nombre}
+                  <Link href={`/gestion/curso/${c.id}`} title={rotulo ? `${c.nombre} · ${rotulo}` : c.nombre} style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <span className="tenue">{sigla(deps, c.escuela)}</span> · {reservado ? '🗓️ ' : ''}{f?.cursada ? `🎓 ` : ''}{c.nombre}{f?.cursada ? <span className="tenue"> · año {f.cursada.k}/{f.cursada.n}</span> : null}
                   </Link>
-                  <div className="barra-fondo" title={`${c.fecha_inicio} al ${c.fecha_fin} · ${ESTADOS_CURSO[c.estado].texto}${reservado ? ' · reservado en calendario anual' : ''}`}>
+                  <div className="barra-fondo" title={`${c.fecha_inicio} al ${c.fecha_fin} · ${ESTADOS_CURSO[c.estado].texto}${reservado ? ' · reservado en calendario anual' : ''}${rotulo ? ` · ${rotulo}` : ''}`}>
                     <div className={`barra ${c.caracter === 'Obligatorio' ? 'obligatorio' : ''}`}
                       style={{ left: `${pos(c.fecha_inicio)}%`, width: `${Math.max(0.6, pos(c.fecha_fin) - pos(c.fecha_inicio))}%`, ...(reservado ? { opacity: 0.55, outline: '1px dashed #64748b' } : {}) }} />
                   </div>
@@ -147,7 +161,7 @@ export default async function Plan({ searchParams }: { searchParams: Promise<{ c
             })}
           </div>
         )}
-        <p className="tenue">Celeste: voluntario · violeta: obligatorio · 🗓️ barra tenue con borde punteado: reservado en el calendario anual, aún sin publicar.</p>
+        <p className="tenue">Celeste: voluntario · violeta: obligatorio · 🗓️ barra tenue con borde punteado: reservado en el calendario anual, aún sin publicar · 🎓 carrera de varios años (la barra ocupa el tramo que cae en {ciclo}).</p>
       </div>
 
       <div className="grilla g2">

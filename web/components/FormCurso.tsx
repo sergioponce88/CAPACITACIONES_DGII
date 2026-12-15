@@ -38,6 +38,17 @@ const misma = (a: string[] = [], b: string[] = []) => a.length === b.length && [
 
 const dmy = (v?: string | null) => (v ? v.slice(0, 10).split('-').reverse().join('/') : '—');
 
+/** Carreras plurianuales: el ciclo es el año de inicio y el último año sale de la fecha de fin (o de la duración en años elegida) */
+const anioDe = (v?: string | null) => (v ? Number(v.slice(0, 4)) : NaN);
+const esCarreraTipo = (t?: string | null) => /carrera/.test(sinTildes(String(t ?? '')));
+/** inicio + n años − 1 día, sin pasar del 31/12 del último año del plan (así una carrera de 3 años que empieza en marzo de 2027 figura en 2027, 2028 y 2029) */
+const finPorAnios = (inicio: string, ciclo: number, n: number) => {
+  const [y, m, d] = inicio.split('-').map(Number);
+  const iso = new Date(Date.UTC(y + n, m - 1, d - 1)).toISOString().slice(0, 10);
+  const tope = `${ciclo + n - 1}-12-31`;
+  return iso > tope ? tope : iso;
+};
+
 /** El horario se guarda como texto: «08:00 a 12:00 · Lun, Mar» (los días son opcionales) */
 function leerHorario(h?: string | null) {
   const [hor, dias] = String(h ?? '').split(' · ');
@@ -147,6 +158,8 @@ function filasFicha(c: Datos, hd: number, dias: number) {
     ], paso: 2 },
     { sec: 'Fechas y lugar', filas: [
       ['Inicio / fin', `${dmy(c.fecha_inicio)} al ${dmy(c.fecha_fin)}`],
+      ...(Number.isFinite(anioDe(c.fecha_fin)) && Number(c.ciclo) && anioDe(c.fecha_fin) > Number(c.ciclo)
+        ? [['Duración', `${anioDe(c.fecha_fin) - Number(c.ciclo) + 1} años · cohorte ${c.ciclo}–${anioDe(c.fecha_fin)}`]] : []),
       ['Carga horaria', `${c.horas ?? 0} hs reloj${hd ? ` · ${hd} hs por día (${dias} días ${c.internado ? 'corridos' : 'hábiles'})` : ''}`],
       ['Horario', h.d ? `${h.d} a ${h.a}${h.dias.length ? ` · ${h.dias.join(', ')}` : ''}` : ''], ['Lugar / plataforma', c.lugar],
       ...(c.caracter === 'Voluntario' ? [['Inscripción', `${dmy(c.inscripcion_desde)} al ${dmy(c.inscripcion_hasta)}`]] : []),
@@ -261,6 +274,7 @@ export function FormCurso({
   const [confirmo, setConfirmo] = useState(false);
   const [verCiclo, setVerCiclo] = useState(!inicial.ciclo);
   const [afinar, setAfinar] = useState(false);
+  const [multi, setMulti] = useState(false);
   const [listaTipos, setListaTipos] = useState<string[]>(() => (tipos?.length ? tipos : [...TIPOS_CURSO]));
   const [otroTipo, setOtroTipo] = useState(false);
   const [borrador, setBorrador] = useState<{ c: Datos; paso: number; orgOtro: boolean; ts: number } | null>(null);
@@ -376,6 +390,12 @@ export function FormCurso({
 
   // ── Cálculos y alertas en tiempo real
   const fechas = pasoFechas(c);
+  // Duración plurianual: años calendario que abarca la cursada, desde el ciclo hasta el año de la fecha de fin
+  const cicloIni = Number(c.ciclo) || anioDe(c.fecha_inicio) || new Date().getFullYear();
+  const cicloFin = Number.isFinite(anioDe(c.fecha_fin)) ? Math.max(cicloIni, anioDe(c.fecha_fin)) : cicloIni;
+  const aniosCursada = cicloFin - cicloIni + 1;
+  const verDuracion = multi || esCarreraTipo(c.tipo) || aniosCursada > 1;
+  const ponerAnios = (n: number) => { if (c.fecha_inicio) poner('fecha_fin', finPorAnios(c.fecha_inicio, cicloIni, n)); };
   const hd = cargaDiaria(Number(c.horas), c.fecha_inicio, c.fecha_fin, !!c.internado);
   const dias = c.internado ? diasCorridos(c.fecha_inicio, c.fecha_fin) : diasHabiles(c.fecha_inicio, c.fecha_fin);
   const tope = c.internado ? MAX_HS_DIA_INTERNADO : MAX_HS_DIA_HABIL;
@@ -692,6 +712,25 @@ export function FormCurso({
               <Campo obs={m('fechas')} etiqueta="Inicio" ayuda="Primer día de clase."><input type="date" value={c.fecha_inicio ?? ''} onChange={(e) => poner('fecha_inicio', e.target.value)} /></Campo>
               <Campo obs={m('fechas')} etiqueta="Fin" ayuda="Último día."><input type="date" value={c.fecha_fin ?? ''} min={c.fecha_inicio ?? undefined} onChange={(e) => poner('fecha_fin', e.target.value)} /></Campo>
             </div>
+            {verDuracion ? (
+              <Campo etiqueta="Duración de la carrera (en años)"
+                ayuda="Elegí cuántos años dura y la fecha de fin se calcula sola, o cargá la fecha de fin a mano: el sistema toma el rango entre inicio y fin. La carrera figura en el Plan Anual de cada año que abarca.">
+                <div className="g-opciones">
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <button type="button" key={n} disabled={!c.fecha_inicio} className={`g-op chica ${c.fecha_inicio && c.fecha_fin && aniosCursada === n ? 'activa' : ''}`} onClick={() => ponerAnios(n)}>
+                      {n} {n === 1 ? 'año' : 'años'}
+                    </button>
+                  ))}
+                </div>
+                {!c.fecha_inicio
+                  ? <p className="g-ayuda">Cargá primero la fecha de inicio.</p>
+                  : aniosCursada > 1 && c.fecha_fin
+                    ? <Alerta nivel="info">🎓 <b>Cohorte {cicloIni}–{cicloFin}</b> · {aniosCursada} años: figurará en el Plan Anual {Array.from({ length: aniosCursada }, (_, i) => cicloIni + i).join(', ')} («Año 1 de {aniosCursada}», «Año 2 de {aniosCursada}»…) mientras tenga cursantes activos.</Alerta>
+                    : null}
+              </Campo>
+            ) : (
+              <button type="button" className="g-link" onClick={() => setMulti(true)}>🎓 Es una carrera de varios años</button>
+            )}
             <Campo obs={m('horas')} etiqueta="Horas reloj en total" ayuda={`Suma de todas las clases. El reglamento fija un mínimo de ${HORAS_MINIMAS} hs.`} ejemplo="20">
               <div className="g-opciones">
                 {[15, 20, 30, 40, 60].map((n) => <button type="button" key={n} className={`g-op chica ${Number(c.horas) === n ? 'activa' : ''}`} onClick={() => poner('horas', n)}>{n} hs</button>)}

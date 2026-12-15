@@ -1,14 +1,12 @@
+import type { CSSProperties } from 'react';
 import './banner-curso.css';
 
-/** Paleta institucional: un color distintivo y estable por área (o, si no tiene, por escuela) */
-const PALETA: [string, string][] = [
-  ['#0b4f8a', '#0e7fc4'], ['#0f766e', '#14b8a6'], ['#6d28d9', '#8b5cf6'], ['#b45309', '#f59e0b'],
-  ['#9f1239', '#e11d48'], ['#166534', '#22c55e'], ['#1e3a8a', '#3b82f6'], ['#7c2d12', '#ea580c'],
-];
-export const colorDe = (clave: string) => {
+/** Acento por área (o escuela): solo tiñe el filo de la tarjeta de vidrio; la placa es siempre azul marino institucional */
+const ACENTOS = ['#38bdf8', '#2dd4bf', '#a78bfa', '#fbbf24', '#fb7185', '#4ade80', '#60a5fa', '#fb923c'];
+export const acentoDe = (clave: string) => {
   let h = 0;
   for (const ch of String(clave || 'x').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return PALETA[h % PALETA.length];
+  return ACENTOS[h % ACENTOS.length];
 };
 
 export type BannerProps = {
@@ -19,18 +17,21 @@ export type BannerProps = {
   tipo?: string | null;
   caracter?: string;
   rango?: string;
+  lugar?: string | null;
   horas?: number | null;
-  /** tarjeta: compacto · cabecera: ficha del curso · vitrina: carrusel de portada (lleva el título) */
+  /** tarjeta: compacto · cabecera: ficha del curso · vitrina: carrusel de portada */
   variante?: 'tarjeta' | 'cabecera' | 'vitrina';
 };
 
 /**
- * Imagen promocional del curso. Con flyer: se muestra completo (sin recortarlo) sobre un fondo difuminado de la misma imagen,
- * así sirve tanto la placa 16:9 como el flyer cuadrado. Sin flyer: cabecera institucional con escudo, color por área y datos clave.
+ * Imagen promocional del curso.
+ *  - Con flyer: se muestra nítido y completo (sin recortar) sobre un fondo difuminado de la propia imagen; no lleva texto encima
+ *    (en la vitrina, el pie con degradado inferior lo agrega el carrusel).
+ *  - Sin flyer: placa institucional (azul marino con trama geométrica, acentos celestes y dorados), escudo entero a un costado y
+ *    una tarjeta de vidrio con tipo, escuela, fechas y lugar. El título solo se dibuja en la vitrina; en la tarjeta y en la
+ *    cabecera ya lo muestra el h3/h1 de la propia página, así nunca se repite ni se superpone.
  */
-export function BannerCurso({ banner, nombre, escuela, area, tipo, caracter, rango, horas, variante = 'tarjeta' }: BannerProps) {
-  const [c1, c2] = colorDe(area || escuela);
-  const titulo = variante === 'vitrina';
+export function BannerCurso({ banner, nombre, escuela, area, tipo, caracter, rango, lugar, horas, variante = 'tarjeta' }: BannerProps) {
   if (banner) {
     return (
       <div className={`bn bn-${variante}`}>
@@ -41,21 +42,28 @@ export function BannerCurso({ banner, nombre, escuela, area, tipo, caracter, ran
       </div>
     );
   }
+  const conTitulo = variante === 'vitrina';
   return (
-    <div className={`bn bn-${variante} bn-inst`} style={{ background: `linear-gradient(135deg, ${c1} 0%, ${c2} 100%)` }} role="img" aria-label={`Curso ${nombre} · ${escuela}`}>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img className="bn-escudo" src="/logo.png" alt="" aria-hidden loading="lazy" />
-      <div className="bn-cont">
-        <div className="bn-chips">
-          {(area || tipo) && <span className="bn-chip">{area || tipo}</span>}
-          {caracter && <span className="bn-chip suave">{caracter}</span>}
+    <div className={`bn bn-${variante} bn-inst`} style={{ '--bn-acento': acentoDe(area || escuela) } as CSSProperties}
+      role="img" aria-label={`Curso ${nombre} · ${escuela}`}>
+      <span className="bn-trama" aria-hidden />
+      <div className="bn-fila">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img className="bn-escudo" src="/logo.png" alt="" aria-hidden loading="lazy" />
+        <div className="bn-vidrio">
+          <div className="bn-chips">
+            {tipo && <span className="bn-chip dorado">{tipo}</span>}
+            {area && <span className="bn-chip">{area}</span>}
+            {caracter && <span className="bn-chip suave">{caracter}</span>}
+          </div>
+          {conTitulo && <strong className="bn-titulo">{nombre}</strong>}
+          <span className="bn-escuela">🏫 {escuela}</span>
+          <ul className="bn-datos">
+            {rango && <li>📅 {rango}</li>}
+            {lugar && <li>📍 {lugar}</li>}
+            {horas ? <li>⏱️ {horas} hs</li> : null}
+          </ul>
         </div>
-        {titulo && <strong className="bn-titulo">{nombre}</strong>}
-        <span className="bn-escuela">🏫 {escuela}</span>
-        <span className="bn-datos">
-          {rango && <span>📅 {rango}</span>}
-          {horas ? <span>⏱️ {horas} hs</span> : null}
-        </span>
       </div>
     </div>
   );

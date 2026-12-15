@@ -24,7 +24,8 @@ export async function GET(req: Request, { params }: Ctx) {
   const original = ((data as any)?.proyecto_archivo_nombre as string | null) ?? null;
   if (!ruta) return new Response('El curso no tiene proyecto adjunto.', { status: 404 });
   const ver = new URL(req.url).searchParams.get('modo') === 'ver' && esPdf(original);
-  const nombre = await nombreDescarga(c as any, original);
+  const plan = Number(new URL(req.url).searchParams.get('ciclo')) || undefined; // año del Plan Anual desde el que se descarga (carreras plurianuales)
+  const nombre = await nombreDescarga(c as any, original, plan);
   const { data: f, error } = await db().storage.from(BUCKET).createSignedUrl(ruta, 120, ver ? undefined : { download: nombre });
   if (error || !f?.signedUrl) return new Response('No se pudo generar el enlace del documento.', { status: 502 });
   return NextResponse.redirect(f.signedUrl, 302);

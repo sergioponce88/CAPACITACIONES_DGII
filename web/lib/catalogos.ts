@@ -46,6 +46,7 @@ export const CARACTER_AYUDA: Record<string, string> = {
 export const TIPOS_CURSO = [
   'Capacitación por promoción de egreso', 'Curso extracurricular / especial', 'Jornada / taller',
   'Especialidad (Unidad Especial)', 'Diplomatura / trayecto acreditado', 'Externo (otra provincia u organismo)',
+  'Carrera (de más de un año)',
 ];
 export const PROMOCION = TIPOS_CURSO[0];
 

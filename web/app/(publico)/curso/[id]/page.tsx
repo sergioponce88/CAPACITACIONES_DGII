@@ -39,7 +39,7 @@ export default async function DetalleCurso({ params }: { params: Promise<{ id: s
 
       <section className={`cz-ficha-cab ${abierta ? 'abierta' : ''}`}>
         <BannerCurso banner={banner} nombre={c.nombre} escuela={c.organiza || c.escuela} area={c.area} tipo={c.tipo} caracter={c.caracter}
-          rango={`${fecha(c.fecha_inicio)} al ${fecha(c.fecha_fin)}`} horas={Number(c.horas)} variante="cabecera" />
+          rango={`${fecha(c.fecha_inicio)} al ${fecha(c.fecha_fin)}`} lugar={c.lugar} horas={Number(c.horas)} variante="cabecera" />
         <div className="cz-badges">
           <Caracter valor={c.caracter} />
           <span className={`etiqueta ${e.clase}`}>{e.texto}</span>

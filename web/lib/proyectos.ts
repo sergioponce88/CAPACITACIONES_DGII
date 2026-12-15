@@ -1,5 +1,7 @@
 // Plan Anual de Capacitación · utilidades de destino de publicación y documento adjunto del proyecto
 import { db, dependencias, sigla } from '@/lib/datos';
+import { hoyISO } from '@/lib/formato';
+import { continuaciones, cursadaDe, type Cursada } from '@/lib/plurianual';
 
 export const BUCKET = 'proyectos-adjuntos';
 /** Estados que cuentan como «aprobado» y por lo tanto integran la Gran Propuesta del Plan Anual */
@@ -38,16 +40,24 @@ export type FilaPlan = {
   descarga: string | null;
   pdf: boolean;
   visado: boolean;
+  /** Carrera de más de un año: «Año k de n · Cohorte …». null si dura un solo año */
+  cursada: Cursada | null;
 };
 
-/** Todos los cursos aprobados del ciclo, numerados de forma estable (fecha de inicio, nombre, id) */
+/**
+ * Todos los cursos aprobados del ciclo, numerados de forma estable (fecha de inicio, nombre, id).
+ * Al final se suman las carreras plurianuales de ciclos anteriores que siguen cursándose este año («Año 2 de 3», etc.).
+ */
 export async function planAprobado(ciclo: number): Promise<FilaPlan[]> {
   const deps = await dependencias();
+  const hoy = hoyISO();
   const { data } = await db().from('cursos').select('*').eq('ciclo', ciclo).in('estado', ESTADOS_PLAN);
-  const lista = ((data ?? []) as any[]).sort((a, b) =>
+  const ordenar = (a: any, b: any) =>
     String(a.fecha_inicio ?? '9999').localeCompare(String(b.fecha_inicio ?? '9999')) ||
-    String(a.nombre).localeCompare(String(b.nombre), 'es') || String(a.id).localeCompare(String(b.id)));
-  return lista.map((c, i) => {
+    String(a.nombre).localeCompare(String(b.nombre), 'es') || String(a.id).localeCompare(String(b.id));
+  const propios = ((data ?? []) as any[]).sort(ordenar).map((c) => ({ c, cursada: cursadaDe(c, ciclo, 0, hoy) }));
+  const heredados = (await continuaciones(ciclo, hoy)).sort((a, b) => ordenar(a.c, b.c));
+  return [...propios, ...heredados].map(({ c, cursada }, i) => {
     const esc = sigla(deps, c.escuela) || c.escuela;
     const tieneDoc = !!c.proyecto_archivo_url;
     const enCartelera = ESTADOS_CARTELERA.includes(c.estado);
@@ -56,19 +66,22 @@ export async function planAprobado(ciclo: number): Promise<FilaPlan[]> {
       enCalendario: !!c.en_plan_anual,
       reservado: c.estado === 'APROBADO' && !!c.en_plan_anual,
       tieneDoc, docNombre: c.proyecto_archivo_nombre ?? null,
-      descarga: tieneDoc ? nombreNormalizado(i + 1, esc, c.nombre, c.ciclo, c.proyecto_archivo_nombre) : null,
+      // El nombre lleva el año del plan que se está armando (el mismo que usa la descarga con ?ciclo=)
+      descarga: tieneDoc ? nombreNormalizado(i + 1, esc, c.nombre, ciclo, c.proyecto_archivo_nombre) : null,
       pdf: tieneDoc && esPdf(c.proyecto_archivo_nombre),
       visado: !!c.proyecto_visado_at,
+      cursada: cursada.n > 1 ? cursada : null,
     };
   });
 }
 
-/** Nombre de descarga normalizado de un curso (si aún no está aprobado lleva «00» como número) */
-export async function nombreDescarga(c: { id: string; ciclo: number; escuela: string; nombre: string }, archivo?: string | null) {
-  const f = (await planAprobado(c.ciclo)).find((x) => x.c.id === c.id);
-  if (f) return nombreNormalizado(f.n, f.escuela, c.nombre, c.ciclo, archivo);
+/** Nombre de descarga normalizado de un curso en el plan de `ciclo` (por defecto, el de su año de inicio; sin aprobar lleva «00») */
+export async function nombreDescarga(c: { id: string; ciclo: number; escuela: string; nombre: string }, archivo?: string | null, ciclo?: number) {
+  const año = ciclo && ciclo >= c.ciclo ? ciclo : c.ciclo;
+  const f = (await planAprobado(año)).find((x) => x.c.id === c.id);
+  if (f) return nombreNormalizado(f.n, f.escuela, c.nombre, año, archivo);
   const deps = await dependencias();
-  return nombreNormalizado(0, sigla(deps, c.escuela) || c.escuela, c.nombre, c.ciclo, archivo);
+  return nombreNormalizado(0, sigla(deps, c.escuela) || c.escuela, c.nombre, año, archivo);
 }
 
 export const etiquetaDestino = (f: Pick<FilaPlan, 'enCartelera' | 'enCalendario'>) =>
