@@ -62,8 +62,23 @@ const emailValido = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
 export async function consultarEfectivo(legajo: string, dni: string): Promise<ConsultaEfectivo> {
   const lg = limpiarDoc(legajo), dn = limpiarDoc(dni);
   if (!lg || !dn) return { estado: 'faltan', mensaje: 'Ingresá tu legajo y tu DNI.' };
-  const { data } = await db().from('personal').select('*').eq('legajo', lg).maybeSingle();
-  if (!data) return { estado: 'nuevo', mensaje: 'Tu legajo todavía no está en el sistema. Completá tus datos: quedarás registrado al inscribirte.' };
+  let { data } = await db().from('personal').select('*').eq('legajo', lg).maybeSingle();
+  if (!data) {
+    // El legajo cambia con cada ascenso, el DNI no: si el DNI ya está cargado con otro legajo, es el mismo efectivo
+    const { data: porDni } = await db().from('personal').select('*').eq('dni', dn).order('activo', { ascending: false }).limit(1);
+    const previo = porDni?.[0];
+    if (previo) {
+      if (!previo.activo) return { estado: 'inactivo', mensaje: 'Tu DNI figura inactivo. Consultá en tu dependencia.' };
+      return {
+        estado: 'encontrado', mensaje: `Encontramos tus datos por DNI (figuraba el legajo ${previo.legajo}). Al inscribirte actualizamos tu legajo al nuevo número; verificá tu jerarquía y el resto de los datos.`,
+        datos: {
+          jerarquia: previo.jerarquia ?? '', apellido: previo.apellido ?? '', nombre: previo.nombre ?? '',
+          dependencia: previo.dependencia ?? '', celular: previo.celular ?? '', email: previo.email ?? '',
+        },
+      };
+    }
+    return { estado: 'nuevo', mensaje: 'Tu legajo todavía no está en el sistema. Completá tus datos: quedarás registrado al inscribirte.' };
+  }
   if (limpiarDoc(data.dni) !== dn) return { estado: 'dni', mensaje: 'El legajo existe pero el DNI no coincide. Revisá ambos números; si son correctos, consultá en tu dependencia.' };
   if (!data.activo) return { estado: 'inactivo', mensaje: 'Tu legajo figura inactivo. Consultá en tu dependencia.' };
   return {
@@ -99,7 +114,14 @@ export async function inscribirseCompleto(cursoId: string, d: DatosInscripcion) 
   // La dependencia debe ser una del catálogo (así la ve el jefe en su personal), salvo que sea la que ya tenía cargada
   const { data: deps } = await db().from('dependencias').select('nombre').eq('activa', true);
   const catalogo = ((deps ?? []) as any[]).map((x) => String(x.nombre));
-  const { data: ex } = await db().from('personal').select('*').eq('legajo', legajo).maybeSingle();
+  let { data: ex } = await db().from('personal').select('*').eq('legajo', legajo).maybeSingle();
+  // Ascenso: el DNI ya existe con un legajo anterior. Se reutiliza esa misma ficha y se actualiza el legajo (sin duplicar)
+  let legajoPrevio = legajo;
+  if (!ex) {
+    const { data: porDni } = await db().from('personal').select('*').eq('dni', dni).order('activo', { ascending: false }).limit(1);
+    if (porDni?.length) { ex = porDni[0]; legajoPrevio = String(ex.legajo); }
+  }
+  const ascenso = !!ex && legajoPrevio !== legajo;
   const pedida = sinTildes(String(d.dependencia));
   const dependencia = catalogo.find((n) => sinTildes(n) === pedida) ?? (ex && sinTildes(String(ex.dependencia ?? '')) === pedida ? String(ex.dependencia) : '');
   if (!dependencia) return { ok: false, mensaje: 'Elegí tu dependencia de la lista (escribila y seleccioná la opción que aparece).' };
@@ -107,9 +129,6 @@ export async function inscribirseCompleto(cursoId: string, d: DatosInscripcion) 
   if (ex) {
     if (limpiarDoc(ex.dni) !== dni) return { ok: false, mensaje: 'Legajo y DNI no coinciden. Revisá ambos números; si son correctos, consultá en tu dependencia.' };
     if (!ex.activo) return { ok: false, mensaje: 'Tu legajo figura inactivo. Consultá en tu dependencia.' };
-  } else {
-    const { data: mismoDni } = await db().from('personal').select('legajo').eq('dni', dni).limit(1);
-    if (mismoDni?.length) return { ok: false, mensaje: 'Ese DNI ya figura registrado con otro legajo. Revisá tu número de legajo; si es correcto, consultá en tu dependencia.' };
   }
 
   const { data: c } = await db().from('cursos').select('*').eq('id', cursoId).maybeSingle();
@@ -134,17 +153,19 @@ export async function inscribirseCompleto(cursoId: string, d: DatosInscripcion) 
     alta = true;
     await auditar(`legajo ${legajo}`, 'personal · alta por autoinscripción', `${apellido}, ${nombre} · ${dependencia}`, { entidad: 'personal', entidad_id: legajo });
   } else {
+    if (ascenso) cambios.legajo = legajo;
+    if (ascenso && jerarquia && sinTildes(String(ex.jerarquia ?? '')) !== sinTildes(jerarquia)) cambios.jerarquia = jerarquia;
     if (sinTildes(String(ex.dependencia ?? '')) !== sinTildes(dependencia)) cambios.dependencia = dependencia;
     if (String(ex.celular ?? '').replace(/\D/g, '') !== celular) cambios.celular = celular;
     if (String(ex.email ?? '').toLowerCase() !== email) cambios.email = email;
-    if (!ex.jerarquia) cambios.jerarquia = jerarquia;
+    if (!ex.jerarquia && !cambios.jerarquia) cambios.jerarquia = jerarquia;
     if (!ex.apellido) cambios.apellido = apellido;
     if (!ex.nombre) cambios.nombre = nombre;
     if (Object.keys(cambios).length) {
-      const { error } = await db().from('personal').update({ ...cambios, actualizado: ahora }).eq('legajo', legajo);
-      if (error) return { ok: false, mensaje: `No se pudieron actualizar tus datos: ${error.message}` };
-      await auditar(`legajo ${legajo}`, 'personal · datos actualizados por autoinscripción',
-        Object.keys(cambios).map((k) => `${k}: ${k === 'dependencia' ? `${ex.dependencia ?? '—'} → ${dependencia}` : 'actualizado'}`).join(' · '), { entidad: 'personal', entidad_id: legajo });
+      const { error } = await db().from('personal').update({ ...cambios, actualizado: ahora }).eq('legajo', legajoPrevio);
+      if (error) return { ok: false, mensaje: `No se pudieron actualizar tus datos${ascenso ? ' (cambio de legajo por ascenso)' : ''}: ${error.message}` };
+      await auditar(`legajo ${legajo}`, ascenso ? 'personal · legajo actualizado por ascenso' : 'personal · datos actualizados por autoinscripción',
+        Object.keys(cambios).map((k) => `${k}: ${k === 'dependencia' ? `${ex.dependencia ?? '—'} → ${dependencia}` : k === 'legajo' ? `${legajoPrevio} → ${legajo}` : 'actualizado'}`).join(' · '), { entidad: 'personal', entidad_id: legajo, datos: { dni, legajo_anterior: legajoPrevio, legajo_nuevo: legajo } });
     }
   }
 
@@ -165,16 +186,22 @@ export async function inscribirseCompleto(cursoId: string, d: DatosInscripcion) 
     await db().from('notificaciones').insert({ curso_id: cursoId, legajo, canal: 'Email', destino: dep.email, asunto: 'Pedido de aval', mensaje: aviso, estado: r.ok ? 'enviado' : r.detalle, usuario: 'cartelera' });
   }
   revalidatePath('/');
-  const extra = alta ? ' Te registramos en el sistema: tu jefe de dependencia ya puede verte en su personal.' : Object.keys(cambios).length ? ' Actualizamos tus datos de contacto/destino.' : '';
+  const extra = alta ? ' Te registramos en el sistema: tu jefe de dependencia ya puede verte en su personal.' : ascenso ? ` Actualizamos tu legajo (${legajoPrevio} → ${legajo}) sin perder tu historial.` : Object.keys(cambios).length ? ' Actualizamos tus datos de contacto/destino.' : '';
   return { ok: true, mensaje: `Listo, ${p.jerarquia ?? ''} ${p.apellido}. Tu solicitud quedó registrada: falta el aval de tu jefe y la confirmación de la escuela.${extra}`, wa };
 }
 
-export async function misCursos(legajo: string, dni: string) {
-  const p = await efectivo(legajo, dni);
-  if (!p) return { error: 'Legajo y DNI no coinciden con un efectivo en actividad.' };
+/** Consulta solo por DNI (el legajo cambia con los ascensos): reúne las inscripciones de todos los legajos que haya tenido ese DNI */
+export async function misCursos(dni: string, _legajoObsoleto?: string) {
+  const dn = limpiarDoc(dni);
+  if (!dn) return { error: 'Ingresá tu DNI.' };
+  const { data: filas } = await db().from('personal').select('*').eq('dni', dn).order('activo', { ascending: false });
+  const personas = (filas ?? []) as any[];
+  if (!personas.length) return { error: 'No encontramos ese DNI en el sistema. Revisá el número; si es correcto, consultá en tu dependencia.' };
+  const p = personas[0];
+  const legajos = [...new Set(personas.map((x) => String(x.legajo)))];
   const { data } = await db().from('inscripciones')
-    .select('id, estado, nota, motivo, curso:cursos(id, nombre, fecha_inicio, fecha_fin, horario, lugar, escuela, modalidad)')
-    .eq('legajo', p.legajo).order('creado_at', { ascending: false });
+    .select('id, legajo, estado, nota, motivo, curso:cursos(id, nombre, fecha_inicio, fecha_fin, horario, lugar, escuela, modalidad)')
+    .in('legajo', legajos).order('creado_at', { ascending: false });
   return { persona: `${p.jerarquia ?? ''} ${p.apellido}, ${p.nombre ?? ''}`.trim(), dependencia: p.dependencia ?? '', lista: (data ?? []) as any[] };
 }
 

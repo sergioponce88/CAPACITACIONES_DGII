@@ -400,7 +400,13 @@ export function FormCurso({
   const dias = c.internado ? diasCorridos(c.fecha_inicio, c.fecha_fin) : diasHabiles(c.fecha_inicio, c.fecha_fin);
   const tope = c.internado ? MAX_HS_DIA_INTERNADO : MAX_HS_DIA_HABIL;
   const choques = useMemo(() => cruces(c, otros), [c, otros]);
-  const revision = useMemo(() => { const f = fichaCompleta(c); return { ...f, avisos: [...f.avisos, ...choques] }; }, [c, choques]);
+  // La imagen representativa (flyer) es obligatoria para enviar: debe haber una recién elegida o una ya guardada que no se esté quitando
+  const falta_banner = !banner && !(bannerActual && !quitarBanner);
+  const MSG_BANNER = 'Falta la imagen representativa del curso (paso «Complementos»): es obligatoria para enviar la propuesta. Subí una foto JPG, PNG o WebP de hasta 5 MB.';
+  const revision = useMemo(() => {
+    const f = fichaCompleta(c);
+    return { ...f, errores: falta_banner ? [...f.errores, MSG_BANNER] : f.errores, avisos: [...f.avisos, ...choques] };
+  }, [c, choques, falta_banner]);
   const h = leerHorario(c.horario);
   const ponerHorario = (d: string, a: string, ds: string[]) => poner('horario', armarHorario(d, a, ds));
 
@@ -478,6 +484,7 @@ export function FormCurso({
   };
 
   const guardar = (enviar: boolean) => empezar(async () => {
+    if (enviar && falta_banner) { setErrores([MSG_BANNER]); setPaso(7); window.scrollTo({ top: 0 }); return; }
     // El adjunto se maneja aparte: no viaja con los datos del curso
     const limpio: any = { ...c };
     delete limpio.proyecto_archivo_url; delete limpio.proyecto_archivo_nombre; delete limpio.banner_url;
@@ -838,7 +845,7 @@ export function FormCurso({
         {/* 8 · Complementos (opcional) */}
         {paso === 7 && (
           <>
-            <p className="g-intro">Todo esto es opcional, pero ayuda a que la propuesta se apruebe más rápido. Podés dejarlo vacío y continuar.</p>
+            <p className="g-intro">La <b>imagen representativa del curso es obligatoria</b> para poder enviar la propuesta. El resto es opcional, pero ayuda a que se apruebe más rápido.</p>
             <Campo obs={m('requisitos')} etiqueta="Requisitos para los cursantes" ejemplo="Certificado de aptitud física; arma provista, 2 cargadores y 50 cartuchos.">
               <textarea rows={2} value={c.requisitos ?? ''} onChange={(e) => poner('requisitos', e.target.value)} />
             </Campo>
@@ -868,8 +875,8 @@ export function FormCurso({
                 onChange={(e) => elegirArchivo(e.target.files?.[0] ?? null)} aria-label="Adjuntar proyecto o programa oficial" />
               {errArchivo && <Alerta nivel="rojo">{errArchivo}</Alerta>}
             </Campo>
-            <Campo etiqueta="Foto representativa del curso (opcional)"
-              ayuda="Subí una foto representativa de la temática del curso (ej. práctica, aula o equipamiento); el sistema la integrará automáticamente de fondo con el logo oficial y los datos del curso. Mejor horizontal (1280×720 px, 16:9) y sin texto propio. JPG, PNG o WebP · máximo 5 MB. Si no subís una, se usa la placa institucional azul con el escudo.">
+            <Campo etiqueta="Imagen representativa del curso (obligatoria para enviar)"
+              ayuda="Subí una foto representativa de la temática del curso (ej. práctica, aula o equipamiento); el sistema la integrará automáticamente de fondo con el logo de la Policía de Tucumán y los datos del curso. Mejor horizontal (1280×720 px, 16:9) y sin texto propio. JPG, PNG o WebP · máximo 5 MB.">
               {(bannerPrevia || (bannerActual && !quitarBanner)) && (
                 <div className="g-archivo" style={{ display: 'block' }}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -887,6 +894,7 @@ export function FormCurso({
               )}
               <input ref={inputBanner} type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                 onChange={(e) => elegirBanner(e.target.files?.[0] ?? null)} aria-label="Subir flyer o banner del curso" />
+              {falta_banner && !errBanner && <Alerta nivel="ambar">Todavía no subiste la imagen: sin ella no vas a poder enviar la propuesta (sí podés guardar un borrador).</Alerta>}
               {errBanner && <Alerta nivel="rojo">{errBanner}</Alerta>}
               {avisoBanner && <Alerta nivel="ambar">{avisoBanner}</Alerta>}
             </Campo>
@@ -907,7 +915,7 @@ export function FormCurso({
               <button type="button" className="g-link" onClick={() => ir(7)}>✏️ Cambiar</button>
             </div>
             <div className="g-adjunto-resumen">
-              🖼️ Foto de la placa: <b>{banner ? banner.name : quitarBanner ? 'se quitará al guardar' : bannerActual ? 'el actual' : 'ninguna (se usa la placa institucional con el escudo)'}</b>
+              🖼️ Foto de la placa: <b>{banner ? banner.name : quitarBanner ? 'se quitará al guardar' : bannerActual ? 'el actual' : 'ninguna: es obligatoria para enviar'}</b>
               <button type="button" className="g-link" onClick={() => ir(7)}>✏️ Cambiar</button>
             </div>
             <label className="g-check g-confirmo">
