@@ -98,6 +98,31 @@ export async function modificarUsuario(form: FormData) {
   volver('usuarios', 'Usuario actualizado.');
 }
 
+/**
+ * Carga por lotes (archivo .csv grande, ~13.500 filas): el cliente manda lotes de 1.000 a importarPersonal(lote, false)
+ * y, si quiere dar de baja a quien no figura en el archivo, usa este par. `importarPersonal(..., true)` NO sirve por lotes
+ * porque compara contra las filas de esa sola llamada y daría de baja a casi todos.
+ */
+export async function iniciarCargaPersonal() {
+  const s = await sesion();
+  if (!s.esGestion) return { ok: false as const, error: 'Sin permiso.' };
+  return { ok: true as const, inicio: new Date().toISOString() };
+}
+
+/** Da de baja (activo = false) a quien no fue tocado desde `inicio`; se niega si lo cargado no alcanza lo esperado */
+export async function cerrarCargaPersonal(inicio: string, esperados: number) {
+  const s = await sesion();
+  if (!s.esGestion) return { ok: false as const, error: 'Sin permiso.' };
+  if (!inicio || Number.isNaN(Date.parse(inicio)) || !(esperados > 0)) return { ok: false as const, error: 'Datos de cierre inválidos.' };
+  const { count: tocados, error: e1 } = await db().from('personal').select('legajo', { count: 'exact', head: true }).gte('actualizado', inicio);
+  if (e1) return { ok: false as const, error: mensajeError(e1) };
+  if ((tocados ?? 0) < esperados) return { ok: false as const, error: `Solo ${tocados ?? 0} de ${esperados} registros figuran como cargados: no se dio de baja a nadie.` };
+  const { count, error } = await db().from('personal').update({ activo: false }, { count: 'exact' }).eq('activo', true).or(`actualizado.is.null,actualizado.lt.${new Date(inicio).toISOString()}`);
+  if (error) return { ok: false as const, error: mensajeError(error) };
+  await auditar(s.legajo, 'carga personal · cierre', `${esperados} cargados, ${count ?? 0} inactivos`);
+  return { ok: true as const, bajas: count ?? 0 };
+}
+
 /** Alta/actualización masiva del personal en actividad (desde Excel pegado o CSV) */
 export async function importarPersonal(filas: Record<string, string>[], marcarInactivos: boolean) {
   const s = await sesion();

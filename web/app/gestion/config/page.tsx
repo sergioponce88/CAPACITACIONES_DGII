@@ -5,6 +5,7 @@ import { db, sesion } from '@/lib/datos';
 import { fechaHora } from '@/lib/formato';
 import { crearUsuario, guardarDependencia, guardarTipo, modificarUsuario } from './acciones';
 import { Importador } from './Importador';
+import { ImportadorCsv } from './ImportadorCsv';
 
 export const dynamic = 'force-dynamic';
 
@@ -89,6 +90,9 @@ async function Personal() {
   return (
     <div className="panel">
       <div className="kpi" style={{ marginBottom: 12, maxWidth: 280 }}><span>Efectivos en actividad cargados</span><b>{count ?? 0}</b></div>
+      <ImportadorCsv />
+      <hr style={{ margin: '18px 0', border: 0, borderTop: '1px solid var(--borde)' }} />
+      <div className="sub-titulo">Carga chica (pegar desde Excel)</div>
       <Importador />
     </div>
   );
