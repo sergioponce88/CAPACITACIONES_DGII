@@ -8,7 +8,7 @@ import { curso, db, ocupacion, puedeGestionar, sesion } from '@/lib/datos';
 import { fecha, fechaHora } from '@/lib/formato';
 import { emailConfigurado, linkMail, linkWhatsapp, mensajes, PLANTILLAS } from '@/lib/notif';
 import { cruces, fichaCompleta } from '@/lib/validar';
-import { cambiarEstado, cambiarInscripcion, confirmar, designar, guardarNotas, registrarNotificaciones } from '../../acciones';
+import { cambiarEstado, cambiarEstadoA, cambiarInscripcion, confirmar, designar, guardarNotas, registrarNotificaciones } from '../../acciones';
 
 export const dynamic = 'force-dynamic';
 type Q = { ver?: string; q?: string; modo?: string; dep?: string; tipo?: string; ok?: string; error?: string };
@@ -67,7 +67,8 @@ async function Ficha({ c, s }: { c: any; s: Awaited<ReturnType<typeof sesion>> }
   const { errores, avisos } = fichaCompleta(c);
   const { data: otros } = await db().from('cursos').select('id, nombre, escuela, propone, organiza, fecha_inicio, fecha_fin, estado').eq('ciclo', c.ciclo);
   const todos = [...avisos, ...cruces(c, (otros ?? []) as any[])];
-  const acciones = s.esGestion ? DGII_ACCIONES[c.estado] ?? [] : [];
+  const decide = s.esGestion || ['dgii', 'admin'].includes(String((s as any).rol ?? '').toLowerCase());
+  const acciones = decide ? DGII_ACCIONES[String(c.estado).trim().toUpperCase()] ?? [] : [];
   const escuelaRevisa = c.estado === 'RECIBIDO' && c.escuela === s.mia;
   const filas: [string, any][] = [
     ['Tipo', c.tipo], ['Área', c.area], ['Modalidad', c.modalidad], ['Propone', c.propone], ['Organiza', c.organiza],
@@ -99,12 +100,12 @@ async function Ficha({ c, s }: { c: any; s: Awaited<ReturnType<typeof sesion>> }
             <textarea name="comentario" rows={3} placeholder="Comentario u observación (obligatorio para observar, rechazar o suspender)" />
             <div className="fila" style={{ marginTop: 10 }}>
               {acciones.map((a) => (
-                <button key={a.estado} name="estado" value={a.estado} className={`btn chico ${a.motivo ? '' : 'primario'}`}
+                <button key={a.estado} formAction={cambiarEstadoA.bind(null, a.estado)} className={`btn chico ${a.motivo ? '' : 'primario'}`}
                   disabled={['APROBADO', 'PUBLICADO'].includes(a.estado) && errores.length > 0}>{a.texto}</button>
               ))}
               {escuelaRevisa && <>
-                <button name="estado" value="ENVIADO" className="btn chico primario">📤 Enviar a D.G.I.I.</button>
-                <button name="estado" value="OBSERVADO" className="btn chico">↩️ Devolver con observaciones</button>
+                <button formAction={cambiarEstadoA.bind(null, 'ENVIADO')} className="btn chico primario">📤 Enviar a D.G.I.I.</button>
+                <button formAction={cambiarEstadoA.bind(null, 'OBSERVADO')} className="btn chico">↩️ Devolver con observaciones</button>
               </>}
             </div>
           </form>

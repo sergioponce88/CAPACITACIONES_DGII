@@ -73,20 +73,32 @@ const DGII_PASA: Record<string, string[]> = {
   OBSERVADO: ['ENVIADO'],
 };
 const PIDEN_MOTIVO = ['OBSERVADO', 'RECHAZADO', 'SUSPENDIDO'];
+/** Roles que deciden por D.G.I.I.: «dgii» y «admin» (Administrador · D.G.I.I.), además de lo que ya marque esGestion */
+const decideDGII = (s: Awaited<ReturnType<typeof sesion>>) => !!s.esGestion || ['dgii', 'admin'].includes(String((s as any).rol ?? '').toLowerCase());
+
+/** Variante para botones con formAction.bind(null, estado): no depende de que el navegador mande name/value del botón */
+export async function cambiarEstadoA(estado: string, form: FormData) {
+  form.set('estado', estado);
+  return cambiarEstado(form);
+}
 
 export async function cambiarEstado(form: FormData) {
   const s = await sesion();
-  const id = t(form, 'id'), nuevo = t(form, 'estado'), comentario = t(form, 'comentario');
+  const id = t(form, 'id'), nuevo = t(form, 'estado').toUpperCase(), comentario = t(form, 'comentario');
   const ruta = t(form, 'volver') || `/gestion/curso/${id}`;
   const c = await curso(id);
   if (!c) volver(ruta, 'El curso no existe.', false);
-  const escuelaRevisa = c!.estado === 'RECIBIDO' && c!.escuela === s.mia && ['ENVIADO', 'OBSERVADO'].includes(nuevo);
-  if (!(s.esGestion && DGII_PASA[c!.estado]?.includes(nuevo)) && !escuelaRevisa) volver(ruta, 'No puede hacer ese cambio de estado.', false);
+  const actual = String(c!.estado ?? '').trim().toUpperCase();
+  const escuelaRevisa = actual === 'RECIBIDO' && c!.escuela === s.mia && ['ENVIADO', 'OBSERVADO'].includes(nuevo);
+  if (!(decideDGII(s) && DGII_PASA[actual]?.includes(nuevo)) && !escuelaRevisa) {
+    volver(ruta, `No puede hacer ese cambio de estado (${actual || '—'} → ${nuevo || 'sin estado'}).`, false);
+  }
   if (PIDEN_MOTIVO.includes(nuevo) && !comentario) volver(ruta, 'Escribí el motivo u observación.', false);
   if (['APROBADO', 'PUBLICADO'].includes(nuevo) && fichaCompleta(c!).errores.length) volver(ruta, 'La ficha tiene datos incompletos: observala para que la corrijan.', false);
   const cambios: Record<string, any> = { estado: nuevo, actualizado_at: new Date().toISOString() };
   if (PIDEN_MOTIVO.includes(nuevo)) cambios.observaciones = comentario;
   await db().from('cursos').update(cambios).eq('id', id);
+  // El comentario queda en el historial (visible para la escuela/referente) y en «observaciones» para que lo corrija y reenvíe
   await agregarHistorial(id, quien(s), `Estado → ${ESTADOS_CURSO[nuevo].texto}`, comentario);
   await auditar(quien(s), 'estado', `${id} → ${nuevo} ${comentario}`);
   revalidatePath('/gestion'); revalidatePath('/');
