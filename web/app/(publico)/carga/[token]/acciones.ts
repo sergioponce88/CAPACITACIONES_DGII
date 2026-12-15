@@ -181,7 +181,12 @@ export async function acreditarse(token: string, d: Record<string, string>): Pro
   return e3 ? { ok: true, aviso: 'Usuario creado. Ingresá con «Ya tengo usuario».' } : { ok: true };
 }
 
-/** «Ya tengo usuario»: ingreso con legajo y contraseña; solo habilita cargar si el usuario es de la dependencia del link */
+/**
+ * «Ya tengo usuario»: ingreso con legajo y contraseña dentro de un link vigente.
+ * Un usuario activo de otra dependencia (p. ej. D.G.I.I. que también cumple funciones en el I.E.S.P.) NO se bloquea:
+ * carga bajo la dependencia destino del link y queda vinculado como referente autorizado, con auditoría de
+ * legajo, dependencia de origen y dependencia destino.
+ */
 export async function ingresarEnLink(token: string, legajoIngresado: string, clave: string): Promise<ResAcceso> {
   const l = await linkAbierto(token);
   if (!l) return { ok: false, error: SIN_LINK };
@@ -212,14 +217,22 @@ export async function ingresarEnLink(token: string, legajoIngresado: string, cla
   }
 
   const nombreDep = (perfil as any).dependencia?.nombre as string | undefined;
-  const autorizado = l.dependencia_id != null ? perfil.dependencia_id === l.dependencia_id : nombreDep === l.destino;
-  if (!autorizado) {
-    await sb.auth.signOut();
-    await fallo(l, `legajo ${perfil.legajo}`, `usuario de ${nombreDep ?? 'otra dependencia'} en un link de ${l.destino}`);
-    return { ok: false, error: `Tu usuario pertenece a ${nombreDep ?? 'otra dependencia'} y este link es de ${l.destino}. Pedí el link de tu dependencia.` };
-  }
+  const propia = l.dependencia_id != null ? perfil.dependencia_id === l.dependencia_id : nombreDep === l.destino;
 
-  await auditar(`legajo ${perfil.legajo}`, 'link de carga · ingreso', l.destino, { entidad: 'link_carga', entidad_id: refToken(l.token) });
+  await auditar(`legajo ${perfil.legajo}`, 'link de carga · ingreso', l.destino, {
+    entidad: 'link_carga', entidad_id: refToken(l.token),
+    datos: { legajo: perfil.legajo, dependencia_origen: nombreDep ?? null, dependencia_destino: l.destino, multidependencia: !propia },
+  });
+  if (!propia) {
+    await auditar(
+      `legajo ${perfil.legajo}`, 'link de carga · referente vinculado',
+      `${nombreDep ?? 'otra dependencia'} → ${l.destino} (funciones en más de una dependencia)`,
+      {
+        entidad: 'link_carga', entidad_id: refToken(l.token),
+        datos: { legajo: perfil.legajo, dependencia_origen: nombreDep ?? null, dependencia_destino: l.destino, link: refToken(l.token), referente_autorizado: true },
+      },
+    );
+  }
   revalidatePath(`/carga/${token}`);
   return { ok: true };
 }

@@ -66,10 +66,11 @@ export async function enviarPorLink(token: string, datos: Curso) {
     return { ok: false, error: 'El link no es válido, venció o fue cerrado. Pedí uno nuevo a quien te lo envió.' };
   }
 
-  // Solo carga un usuario acreditado de la Escuela, Instituto o Unidad a la que pertenece el link
-  const { s, autorizado } = await usuarioDelLink(l);
+  // Carga un usuario activo con sesión: de la dependencia del link o con funciones en más de una dependencia
+  const { s, autorizado, esMultidependencia } = await usuarioDelLink(l);
   if (!s) return { ok: false, error: 'Acreditate o ingresá con tu usuario para enviar la propuesta.' };
-  if (!autorizado) return { ok: false, error: `Tu usuario no pertenece a ${l.destino}: no puede cargar con este link.` };
+  if (!autorizado) return { ok: false, error: 'Tu usuario no está habilitado para cargar con este link.' };
+  const origen = s.mia || 'sin dependencia';
 
   const fila: Record<string, any> = {};
   CAMPOS_CURSO.forEach((k) => { const v = (datos as any)?.[k]; fila[k] = v === '' ? null : v; });
@@ -88,15 +89,19 @@ export async function enviarPorLink(token: string, datos: Curso) {
   // Unidad Especial con link de una escuela -> «Recibido por la escuela» (aval previo); Escuela o Instituto -> directo a D.G.I.I.
   const estado = vaDirectoADGII(l) ? 'ENVIADO' : 'RECIBIDO';
   const persona = `${s.grado} ${s.apellido} (${s.legajo})`.trim();
-  const quien = `${l.destino} · ${persona}`;
+  const quien = `${l.destino} · ${persona}${esMultidependencia ? ` · de ${origen}` : ''}`;
   const { data: nuevo, error } = await db().from('cursos').insert({
     ...fila, estado, invitacion_token: l.token, canal: `link ${token.slice(0, 6)}`, creado_por: `link: ${quien}`,
-    historial: [{ fecha: new Date().toISOString(), usuario: quien, accion: `Cargado por link ${l.ciclo} (${estado === 'RECIBIDO' ? `a revisión de ${l.escuela}` : 'a D.G.I.I.'})` }],
+    historial: [{ fecha: new Date().toISOString(), usuario: quien, accion: `Cargado por link ${l.ciclo} (${estado === 'RECIBIDO' ? `a revisión de ${l.escuela}` : 'a D.G.I.I.'})${esMultidependencia ? ` · referente de ${origen} cargando para ${l.destino}` : ''}` }],
   }).select('id').single();
   if (error) return { ok: false, error: error.message };
   // El contador del link (usos) lo suma la base con un trigger, sin carreras entre envíos simultáneos
   await auditar(`link: ${quien}`, 'link de carga · curso cargado', `${fila.nombre} · ciclo ${l.ciclo}`, {
-    entidad: 'curso', entidad_id: nuevo.id, datos: { link: refToken(l.token), destino: l.destino, ciclo: l.ciclo, estado },
+    entidad: 'curso', entidad_id: nuevo.id,
+    datos: {
+      link: refToken(l.token), destino: l.destino, ciclo: l.ciclo, estado,
+      legajo: s.legajo, dependencia_origen: s.mia || null, dependencia_destino: l.destino, multidependencia: esMultidependencia,
+    },
   });
   revalidatePath(`/carga/${token}`);
   revalidatePath('/gestion/propuestas');

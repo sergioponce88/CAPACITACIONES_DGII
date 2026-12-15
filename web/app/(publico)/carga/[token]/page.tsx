@@ -46,7 +46,7 @@ export default async function CargaPorLink({ params }: { params: Promise<{ token
   }
   await auditar(`link: ${l.destino}`, 'link de carga · acceso', `${l.destino} · ciclo ${l.ciclo}`, { entidad: 'link_carga', entidad_id: refToken(l.token) });
 
-  const { s, autorizado } = await usuarioDelLink(l);
+  const { s, esMultidependencia } = await usuarioDelLink(l);
   const directo = vaDirectoADGII(l);
   const quien = referente(l);
   const publico = textoPublico(l.publico);
@@ -85,20 +85,17 @@ export default async function CargaPorLink({ params }: { params: Promise<{ token
     );
   }
 
-  // 2) Con sesión de otra dependencia: no puede cargar con este link
-  if (!autorizado) {
-    return (
-      <>
-        {cabecera}
-        <div className="panel">
-          <div className="aviso error">
-            Ingresaste como {s.grado} {s.apellido} ({s.legajo}), de {s.mia || 'otra dependencia'}. Este link es de {l.destino}: con tu usuario no se puede cargar.
-          </div>
-          <form action={salirDelLink.bind(null, token)}>
-            <button className="btn">Salir e ingresar con otro usuario</button>
-          </form>
-        </div>
-      </>
+  // 2) Con sesión de otra dependencia: se permite (personal con funciones en más de una dependencia).
+  //    Carga bajo la dependencia destino del link y queda constancia en auditoría.
+  const multidependencia = esMultidependencia;
+  if (multidependencia) {
+    await auditar(
+      `legajo ${s.legajo}`, 'link de carga · acceso multidependencia',
+      `${s.mia || 'otra dependencia'} → ${l.destino} · ciclo ${l.ciclo}`,
+      {
+        entidad: 'link_carga', entidad_id: refToken(l.token),
+        datos: { legajo: s.legajo, dependencia_origen: s.mia || null, dependencia_destino: l.destino, referente_autorizado: true },
+      },
     );
   }
 
@@ -112,7 +109,7 @@ export default async function CargaPorLink({ params }: { params: Promise<{ token
       {cabecera}
       <div className="panel" style={{ marginBottom: 14 }}>
         <div className="fila" style={{ alignItems: 'center' }}>
-          <span>✅ Acreditado como <b>{s.grado} {s.apellido}</b> ({s.legajo}) · {s.mia}</span>
+          <span>✅ Acreditado como <b>{s.grado} {s.apellido}</b> ({s.legajo}) · {s.mia}{multidependencia ? ` · cargando para ${l.destino}` : ''}</span>
           <form action={salirDelLink.bind(null, token)} style={{ flex: 'none' }}><button className="btn chico">Salir</button></form>
         </div>
       </div>
@@ -134,7 +131,7 @@ export default async function CargaPorLink({ params }: { params: Promise<{ token
         permitirBorrador={false}
         gruposPermitidos={l.publico ? destinatariosDe(l.publico) : undefined}
         destinoEnvio={directo ? 'la D.G.I.I.' : l.escuela}
-        solicitante={`${s.grado} ${s.apellido} (${s.legajo}) · ${s.mia}`}
+        solicitante={`${s.grado} ${s.apellido} (${s.legajo}) · ${s.mia}${multidependencia ? ` (referente autorizado en ${l.destino})` : ''}`}
       />
     </>
   );
