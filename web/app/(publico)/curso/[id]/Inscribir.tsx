@@ -137,7 +137,7 @@ export function Inscribir({ cursoId, aceptaExternos }: { cursoId: string; acepta
       {ayuda && <p className="tenue" style={{ margin: '4px 0 0', fontSize: 12.5 }}>{ayuda}</p>}
     </div>
   );
-  const bloqueado = (valor: string) => <input value={valor} readOnly disabled style={{ background: 'var(--fondo-suave, #f1f5f9)', cursor: 'not-allowed' }} />;
+  const bloqueado = (valor: string) => <input className="bloqueado" value={valor} readOnly aria-readonly="true" tabIndex={-1} />;
   const opcion = (v: Via, titulo: string, deshabilitada = false) => (
     <button type="button" role="radio" aria-checked={via === v} disabled={deshabilitada} onClick={() => cambiarVia(v)}
       className={`btn ${via === v ? 'primario' : ''}`} style={{ flex: 1, opacity: deshabilitada ? 0.5 : 1 }}>
@@ -224,13 +224,14 @@ export function Inscribir({ cursoId, aceptaExternos }: { cursoId: string; acepta
               <hr style={{ border: 0, borderTop: '1px solid var(--borde, #e2e8f0)', margin: '14px 0' }} />
               {oficial.apellido && (
                 <>
-                  <p className="tenue" style={{ margin: '0 0 8px' }}>🔒 Datos oficiales del padrón (no se pueden modificar desde acá; si hay un error, pedí la corrección a tu dependencia o a la D.G.I.I.).</p>
-                  {campo('Jerarquía', bloqueado(oficial.jerarquia), undefined, false)}
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                    {campo('Apellido', bloqueado(oficial.apellido), undefined, false)}
-                    {campo('Nombre', bloqueado(oficial.nombre), undefined, false)}
+                  <div role="group" aria-label="Datos oficiales validados con el padrón" style={{ background: 'var(--panel-2)', border: '1px solid var(--borde)', borderLeft: '4px solid var(--ok)', borderRadius: 10, padding: '12px 14px', marginBottom: 12 }}>
+                    <div style={{ fontSize: '.78rem', color: 'var(--tenue)', fontWeight: 600, marginBottom: 4 }}>✅ VALIDADO CON EL PADRÓN</div>
+                    <div style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--texto)' }}>
+                      {oficial.jerarquia} {oficial.apellido.toUpperCase()}, {oficial.nombre}
+                    </div>
+                    <div style={{ color: 'var(--texto)', marginTop: 2 }}>📍 {oficial.dependencia || 'Sin dependencia registrada'}</div>
+                    <p className="tenue" style={{ margin: '8px 0 0', fontSize: 12.5 }}>🔒 Estos datos no se modifican desde acá; si hay un error, pedí la corrección a tu dependencia o a la D.G.I.I.</p>
                   </div>
-                  {campo('Dependencia', bloqueado(oficial.dependencia), undefined, false)}
                 </>
               )}
               {campoLegajo('Opcional: tu legajo cambia con cada ascenso. Si el registrado está desactualizado, escribí el actual. Nunca bloquea tu inscripción.')}

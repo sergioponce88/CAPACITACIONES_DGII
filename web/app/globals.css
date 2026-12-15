@@ -122,6 +122,12 @@ input, select, textarea {
 }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--acento); box-shadow: 0 0 0 3px rgba(0, 174, 239, .15); }
 textarea { min-height: 90px; resize: vertical; }
+/* Campos bloqueados (datos oficiales del padrón): fondo tenue, borde sutil y texto bien legible en ambos temas */
+input:disabled, select:disabled, textarea:disabled, input[readonly], textarea[readonly], input.bloqueado {
+  background: var(--panel-2); color: var(--texto); -webkit-text-fill-color: var(--texto);
+  border-color: var(--borde); border-style: dashed; opacity: 1; cursor: default;
+}
+input:disabled::placeholder, input[readonly]::placeholder { color: var(--tenue); -webkit-text-fill-color: var(--tenue); }
 .campo { margin-bottom: 14px; }
 .fila { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
 .fila > * { flex: 1; min-width: 160px; }
