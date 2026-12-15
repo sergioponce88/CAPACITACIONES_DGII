@@ -4,8 +4,9 @@ import { BadgeVerificar } from '@/components/BadgeVerificar';
 import { BotonProyecto } from '@/components/BotonProyecto';
 import { Copiar } from '@/components/Copiar';
 import { Caracter, EstadoCurso, EstadoInsc } from '@/components/Etiqueta';
+import { ListaDesignar } from '@/components/ListaDesignar';
 import { Mensajes } from '@/components/Mensajes';
-import { DGII, EDITABLES, ESTADOS_CURSO, ESTADOS_INSC, grupoDe, NOTA_APROBACION, VIAS } from '@/lib/catalogos';
+import { DGII, EDITABLES, ESTADOS_CURSO, ESTADOS_INSC, grupoDe, gruposDe, NOTA_APROBACION, VIAS } from '@/lib/catalogos';
 import { curso, db, ocupacion, puedeGestionar, sesion } from '@/lib/datos';
 import { fecha, fechaHora, hoyISO } from '@/lib/formato';
 import { ETIQUETA_NOTIF, NO_DESIGNADOS } from '@/lib/notificacion';
@@ -453,7 +454,12 @@ async function Designar({ c, q }: { c: any; q: Q }) {
   let cand: any[] = [];
   if (modo === 'promocion') {
     const promos = [...new Set(anioTxt.match(/\d{4}/g) ?? [])];
-    if (promos.length) cand = (await db().from('personal').select('*').eq('activo', true).in('promocion', promos).order('apellido').limit(1000)).data ?? [];
+    // Se trae toda la promoción (de a 1.000) para que «Seleccionar todos los aptos» no deje a nadie afuera
+    for (let desde = 0; promos.length && desde < 10000; desde += 1000) {
+      const { data: pag } = await db().from('personal').select('*').eq('activo', true).in('promocion', promos).order('apellido').order('legajo').range(desde, desde + 999);
+      cand.push(...(pag ?? []));
+      if ((pag ?? []).length < 1000) break;
+    }
   } else if (modo === 'dependencia' && q.dep) {
     cand = (await db().from('personal').select('*').eq('activo', true).eq('dependencia', q.dep).order('apellido').limit(1000)).data ?? [];
   } else if (modo === 'buscar' && (q.q ?? '').trim().length >= 3) {
@@ -473,7 +479,7 @@ async function Designar({ c, q }: { c: any; q: Q }) {
       {obligatorio && <div className="sub-titulo">📣 Designar personal · notificación obligatoria</div>}
       <div className="pestanas">
         <Link href="?ver=designar&modo=promocion" className={modo === 'promocion' ? 'activa' : ''}>Por promoción</Link>
-        <Link href="?ver=designar&modo=dnis" className={modo === 'dnis' ? 'activa' : ''}>Listado de DNIs</Link>
+        <Link href="?ver=designar&modo=dnis" className={modo === 'dnis' ? 'activa' : ''}>📋 Pegar listado de DNIs</Link>
         <Link href="?ver=designar&modo=dependencia" className={modo === 'dependencia' ? 'activa' : ''}>Por dependencia</Link>
         <Link href="?ver=designar&modo=buscar" className={modo === 'buscar' ? 'activa' : ''}>Buscar</Link>
       </div>
@@ -516,19 +522,21 @@ async function Designar({ c, q }: { c: any; q: Q }) {
       {cand.length > 0 ? (
         <form action={designar}>
           <input type="hidden" name="curso" value={c.id} />
-          <p className="tenue">Tildá a quienes querés designar de a uno:</p>
           {obligatorio && <BloqueNotif cfg={cfg} />}
-          <table className="tabla"><tbody>
-            {cand.map((p) => {
-              const fuera = grupos.size > 0 && grupoDe(p.jerarquia) && !grupos.has(grupoDe(p.jerarquia)!);
-              return (
-                <tr key={p.legajo}><td style={{ width: 30 }}><input type="checkbox" name="legajo" value={p.legajo} defaultChecked={modo === 'promocion' && !fuera} /></td>
-                  <td>{p.jerarquia} {p.apellido}, {p.nombre} <span className="tenue">· leg. {p.legajo} · {p.dependencia} · prom. {p.promocion || '—'}</span>
-                    {fuera && <span className="etiqueta ambar" style={{ marginLeft: 6 }}>fuera de destinatarios</span>}</td></tr>
-              );
+          <ListaDesignar
+            key={`${modo}-${anioTxt}-${q.dep ?? ''}-${q.q ?? ''}`}
+            preseleccionar={modo === 'promocion'}
+            destinatarios={c.destinatarios ?? []}
+            libres={Math.max(0, c.cupo - oc)}
+            candidatos={cand.map((p) => {
+              const gs = gruposDe(p.jerarquia);
+              return {
+                legajo: String(p.legajo), jerarquia: p.jerarquia ?? '', apellido: p.apellido ?? '', nombre: p.nombre ?? '',
+                dependencia: p.dependencia ?? '', promocion: p.promocion ? String(p.promocion) : '', dni: p.dni ? String(p.dni) : '',
+                fuera: grupos.size > 0 && gs.length > 0 && !gs.some((g) => grupos.has(g)),
+              };
             })}
-          </tbody></table>
-          <button className="btn primario" style={{ marginTop: 10 }}>Designar seleccionados</button>
+          />
         </form>
       ) : modo === 'dnis' || (modo === 'promocion' && (anioTxt.match(/\d{4}/g) ?? []).length === 0) ? null : <p className="tenue">Sin candidatos para agregar.</p>}
     </div>
