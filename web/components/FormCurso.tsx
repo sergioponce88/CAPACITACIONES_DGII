@@ -2,11 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import {
-  AREAS, CARACTER, CARACTER_AYUDA, type Curso, type Docente, EVAL_SUGERIDA, GRUPOS, GRUPOS_POR_PUBLICO, HORAS_MINIMAS,
+  AREAS, CARACTER, CARACTER_AYUDA, type Curso, type Docente, EVAL_SUGERIDA, GRUPOS, GRUPOS_POR_PUBLICO,
   MAX_HS_DIA_HABIL, MAX_HS_DIA_INTERNADO, MODALIDADES, PROMOCION, TIPO_MAX, TIPOS_CURSO, claveTipo, errorTipo, normalizarTipo,
 } from '@/lib/catalogos';
 import {
-  cargaDiaria, cruces, diasCorridos, diasHabiles, fichaCompleta, pasoBasico, pasoContenidos, pasoDestinatarios, pasoDocentes, pasoFechas,
+  cargaDiaria, cruces, diasCorridos, diasHabiles, fichaCompleta, notaActividadBreve, pasoBasico, pasoContenidos, pasoDestinatarios, pasoDocentes, pasoFechas,
 } from '@/lib/validar';
 
 type Resultado = { ok: boolean; error?: string; id?: string };
@@ -738,10 +738,10 @@ export function FormCurso({
             ) : (
               <button type="button" className="g-link" onClick={() => setMulti(true)}>🎓 Es una carrera de varios años</button>
             )}
-            <Campo obs={m('horas')} etiqueta="Horas reloj en total" ayuda={`Suma de todas las clases. El reglamento fija un mínimo de ${HORAS_MINIMAS} hs.`} ejemplo="20">
+            <Campo obs={m('horas')} etiqueta="Horas reloj en total" ayuda="Suma de todas las clases. Desde 1 hora: sirve para cursos, charlas, talleres y jornadas." ejemplo="20">
               <div className="g-opciones">
-                {[15, 20, 30, 40, 60].map((n) => <button type="button" key={n} className={`g-op chica ${Number(c.horas) === n ? 'activa' : ''}`} onClick={() => poner('horas', n)}>{n} hs</button>)}
-                <input type="number" min={0} step={1} style={{ maxWidth: 110 }} value={c.horas ?? ''} onChange={(e) => poner('horas', Number(e.target.value))} aria-label="Horas reloj" />
+                {[3, 8, 15, 20, 30, 40, 60].map((n) => <button type="button" key={n} className={`g-op chica ${Number(c.horas) === n ? 'activa' : ''}`} onClick={() => poner('horas', n)}>{n} hs</button>)}
+                <input type="number" min={1} step={0.5} style={{ maxWidth: 110 }} value={c.horas ?? ''} onChange={(e) => poner('horas', Number(e.target.value))} aria-label="Horas reloj" />
               </div>
             </Campo>
             <Campo obs={m('regimen')} etiqueta="Régimen" ayuda="El internado permite jornadas más largas e incluye fines de semana.">
@@ -755,6 +755,7 @@ export function FormCurso({
             )}
             {fechas.errores.filter((e) => /hs por|no hay días hábiles/.test(e)).map((e) => <Alerta key={e} nivel="rojo">{e}</Alerta>)}
             {hd > 0 && hd <= tope && <Alerta nivel="ok">La carga diaria ({hd} hs) está dentro del máximo reglamentario: {MAX_HS_DIA_HABIL} hs en días hábiles / {MAX_HS_DIA_INTERNADO} hs en internado.</Alerta>}
+            {notaActividadBreve(c) && <Alerta nivel="info">{notaActividadBreve(c)}</Alerta>}
             {fechas.avisos.map((a) => <Alerta key={a} nivel="ambar">{a}</Alerta>)}
             {superpuestos.map((a) => <Alerta key={a} nivel="ambar">{a}</Alerta>)}
             {parecidos.map((a) => <Alerta key={a} nivel="ambar">{a}</Alerta>)}
@@ -907,6 +908,7 @@ export function FormCurso({
             {revision.errores.length > 0 && (
               <Alerta nivel="rojo"><b>Antes de enviar completá:</b>{revision.errores.map((e) => <div key={e}>• {e}</div>)}</Alerta>
             )}
+            {notaActividadBreve(c) && <Alerta nivel="info">{notaActividadBreve(c)}</Alerta>}
             {revision.avisos.map((a) => <Alerta key={a} nivel="ambar">{a}</Alerta>)}
             {!revision.errores.length && !revision.avisos.length && <Alerta nivel="ok">La ficha está completa y sin observaciones.</Alerta>}
             <FichaOficial c={c} hd={hd} dias={dias} para={destinoEnvio} quien={solicitante} alEditar={ir} marcados={obs.pasos} />

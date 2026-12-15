@@ -10,6 +10,7 @@ import { enviarEmail, linkWhatsapp, mensajes } from '@/lib/notif';
 import { resolverTipo } from '@/lib/tipos';
 import { aceptaExternos, ESTADOS_EXT, FUERZAS_EXTERNAS } from '@/lib/externos';
 import { etiquetaCartelera, fichaCompleta, puedeInscribirse } from '@/lib/validar';
+import { fechaHoraAR, fueraDePlazo, limiteDesdeInput } from '@/lib/notificacion-oficial';
 
 /** El DNI es el identificador permanente: el legajo / N° de cargo cambia con los ascensos y ya no se exige (el parámetro se conserva por compatibilidad) */
 export async function inscribirse(cursoId: string, _legajo: string, dni: string) {
@@ -305,10 +306,23 @@ async function consultaProvisoria(dni: string): Promise<RespuestaMisCursos | nul
  * Se valida solo con el DNI (igual que la consulta) y se registra la fecha y hora exactas; una vez notificado no se vuelve a sobrescribir.
  * El tercer parámetro (legajo) se conserva por compatibilidad y se ignora.
  */
-export async function confirmarNotificacion(inscripcionId: string, dni: string, _legajo = ''): Promise<{ ok: boolean; mensaje: string; notificado_at?: string }> {
+export type ContactoNotificacion = { celular: string; email: string; confirmaRegistrados: boolean; aceptaLeyenda: boolean };
+
+export async function confirmarNotificacion(inscripcionId: string, dni: string, _legajo = '', contacto?: ContactoNotificacion): Promise<{ ok: boolean; mensaje: string; notificado_at?: string }> {
   const dn = limpiarDoc(dni);
   const v = await validarPadron(dn);
   if ('error' in v) return { ok: false, mensaje: v.error };
+  const ex = v.p;
+  // Fórmula reglamentaria: antes de notificarse debe leer la advertencia y confirmar o completar su celular particular y su correo (Gmail)
+  if (!contacto?.aceptaLeyenda) return { ok: false, mensaje: 'Para notificarte tenés que declarar que leíste la advertencia de carácter obligatorio.' };
+  const celTipeado = String(contacto.celular ?? '').replace(/\D/g, '');
+  const emailTipeado = texto(contacto.email, 120).toLowerCase();
+  const celRegistrado = String(ex.celular ?? '').replace(/\D/g, '');
+  const emailRegistrado = String(ex.email ?? '').trim().toLowerCase();
+  const celular = celTipeado || (contacto.confirmaRegistrados ? celRegistrado : '');
+  const email = emailTipeado || (contacto.confirmaRegistrados ? emailRegistrado : '');
+  if (celular.length < 8 || celular.length > 15) return { ok: false, mensaje: 'Ingresá tu celular particular (8 a 15 dígitos, con código de área, sin 0 ni 15), o confirmá el que ya figura registrado.' };
+  if (!emailValido(email)) return { ok: false, mensaje: 'Ingresá tu correo Gmail particular, o confirmá el que ya figura registrado.' };
   const { data: filas } = await db().from('personal').select('legajo').eq('dni', dn);
   const legajos = [...new Set(((filas ?? []) as any[]).map((x) => String(x.legajo)))];
 
@@ -322,26 +336,44 @@ export async function confirmarNotificacion(inscripcionId: string, dni: string, 
   if (['BAJA', 'RECHAZADA', 'PENDIENTE_PADRON'].includes(ins.estado)) return { ok: false, mensaje: 'Esta inscripción no admite notificación.' };
   if (ins.notificado_at) return { ok: true, mensaje: 'Ya estabas notificado de este curso.', notificado_at: ins.notificado_at };
 
+  // 1) Datos de contacto en el padrón (solo si cambiaron). Si no se pueden guardar, no se registra la notificación: el contacto es parte de la fórmula.
   const ahora = new Date().toISOString();
+  const cambiosContacto: Record<string, string> = {};
+  if (celular !== celRegistrado) cambiosContacto.celular = celular;
+  if (email !== emailRegistrado) cambiosContacto.email = email;
+  if (Object.keys(cambiosContacto).length) {
+    const { error: eC } = await db().from('personal').update({ ...cambiosContacto, actualizado: ahora }).eq('legajo', String(ex.legajo)).eq('dni', dn);
+    if (eC) return { ok: false, mensaje: 'No pudimos guardar tus datos de contacto. Probá de nuevo en unos minutos.' };
+  }
+  // 2) Fecha y hora exactas de la notificación
   const { data: upd, error: eUpd } = await db().from('inscripciones')
     .update({ notificado_at: ahora, notificado_via: 'MIS_CURSOS', actualizado_at: ahora })
     .eq('id', ins.id).is('notificado_at', null).select('id');
   if (eUpd) return { ok: false, mensaje: 'No se pudo registrar tu notificación. Probá de nuevo.' };
   if (!upd?.length) return { ok: true, mensaje: 'Ya estabas notificado de este curso.' }; // otra pestaña lo registró en el mismo instante
 
-  const limite = ins.curso?.fecha_limite_notificacion ?? null;
-  await auditar(`legajo ${ins.legajo}`, 'notificación obligatoria · notificado', `${ins.curso?.nombre ?? ins.curso_id} · ${ahora}${limite ? ` · límite ${limite}` : ''}`, {
+  // Límite con hora (SQL 0013); si no existe todavía, se usa la fecha (hasta las 23:59)
+  const { data: lim, error: eLim } = await db().from('cursos').select('fecha_limite_notificacion_at').eq('id', ins.curso_id).maybeSingle();
+  const limiteAt: string | null = (!eLim && (lim as any)?.fecha_limite_notificacion_at) || (ins.curso?.fecha_limite_notificacion ? limiteDesdeInput(`${ins.curso.fecha_limite_notificacion}T23:59`) : null);
+  const limite = limiteAt ? fechaHoraAR(limiteAt) : null;
+  const fuera = fueraDePlazo(ahora, limiteAt);
+  await auditar(`legajo ${ins.legajo}`, 'notificación obligatoria · notificado', `${ins.curso?.nombre ?? ins.curso_id} · ${fechaHoraAR(ahora)}${limite ? ` · límite ${limite}` : ''}${fuera ? ' · FUERA DE TÉRMINO' : ''}${Object.keys(cambiosContacto).length ? ` · contacto actualizado (${Object.keys(cambiosContacto).join(', ')})` : ' · contacto confirmado'}`, {
     entidad: 'inscripcion', entidad_id: String(ins.id),
-    datos: { dni: dn, legajo: ins.legajo, curso_id: ins.curso_id, curso: ins.curso?.nombre, promociones: ins.curso?.promociones ?? null, notificado_at: ahora, fecha_limite: limite, via: 'MIS_CURSOS' },
+    datos: { dni: dn, legajo: ins.legajo, curso_id: ins.curso_id, curso: ins.curso?.nombre, promociones: ins.curso?.promociones ?? null, notificado_at: ahora, fecha_limite_at: limiteAt, fuera_de_termino: fuera, contacto_actualizado: Object.keys(cambiosContacto), via: 'MIS_CURSOS' },
   });
+  if (Object.keys(cambiosContacto).length) {
+    await auditar(`legajo ${ins.legajo}`, 'personal · contacto actualizado en notificación obligatoria', Object.keys(cambiosContacto).map((k) => `${k}: actualizado`).join(' · '), { entidad: 'personal', entidad_id: String(ins.legajo), datos: { dni: dn, curso_id: ins.curso_id } });
+  }
   revalidatePath(`/gestion/curso/${ins.curso_id}`);
   return { ok: true, mensaje: 'Quedaste notificado. Registramos la fecha y hora de tu notificación.', notificado_at: ahora };
 }
 
 export type CursoAbierto = { id: string; nombre: string; fecha_inicio: string; fecha_fin: string; escuela: string; lugar: string | null; modalidad: string | null };
+/** Datos del padrón que se muestran en la fórmula de notificación (contacto enmascarado: solo se devuelve DNI-validado) */
+export type PerfilNotificacion = { jerarquia: string; apellido: string; nombre: string; legajo: string; dni: string; dependencia: string; celularRegistrado: string; emailRegistrado: string };
 export type RespuestaMisCursos =
   | { error: string }
-  | { externa?: false; provisoria?: boolean; persona: string; dependencia: string; lista: any[]; abiertos: CursoAbierto[] }
+  | { externa?: false; provisoria?: boolean; persona: string; dependencia: string; lista: any[]; abiertos: CursoAbierto[]; perfil?: PerfilNotificacion }
   | { externa: true; provisoria?: false; persona: string; dependencia: string; lista: any[]; abiertos: CursoAbierto[] };
 
 /**
@@ -373,13 +405,19 @@ export async function misCursos(dni: string, _legajo = '', canal: 'policia' | 'e
   const p = v.p;
   const { data: filas } = await db().from('personal').select('legajo').eq('dni', dn);
   const legajos = [...new Set(((filas ?? []) as any[]).map((x) => String(x.legajo)))];
-  // Con el SQL 0012 trae también los datos de notificación obligatoria; si todavía no se corrió, usa la consulta anterior
-  const CURSO = 'id, nombre, fecha_inicio, fecha_fin, horario, lugar, escuela, modalidad';
-  const conNotif: any = await db().from('inscripciones')
-    .select(`id, legajo, estado, nota, motivo, curso_id, via, notificado_at, curso:cursos(${CURSO}, caracter, tipo, promociones, fecha_limite_notificacion)`)
-    .in('legajo', legajos).order('creado_at', { ascending: false });
+  // Con los SQL 0012 / 0013 trae los datos de la fórmula de notificación obligatoria; si todavía no se corrieron, usa la consulta anterior
+  const CURSO = 'id, nombre, fecha_inicio, fecha_fin, horario, lugar, escuela, organiza, modalidad';
+  const ORDEN = { ascending: false };
+  const completa: any = await db().from('inscripciones')
+    .select(`id, legajo, estado, nota, motivo, curso_id, via, notificado_at, curso:cursos(${CURSO}, caracter, tipo, promociones, fecha_limite_notificacion, fecha_limite_notificacion_at, notif_uniforme, notif_examen, notif_observaciones)`)
+    .in('legajo', legajos).order('creado_at', ORDEN);
+  const conNotif: any = completa.error
+    ? await db().from('inscripciones')
+      .select(`id, legajo, estado, nota, motivo, curso_id, via, notificado_at, curso:cursos(${CURSO}, caracter, tipo, promociones, fecha_limite_notificacion)`)
+      .in('legajo', legajos).order('creado_at', ORDEN)
+    : completa;
   const { data } = conNotif.error
-    ? await db().from('inscripciones').select(`id, legajo, estado, nota, motivo, curso_id, curso:cursos(${CURSO})`).in('legajo', legajos).order('creado_at', { ascending: false })
+    ? await db().from('inscripciones').select(`id, legajo, estado, nota, motivo, curso_id, curso:cursos(id, nombre, fecha_inicio, fecha_fin, horario, lugar, escuela, modalidad)`).in('legajo', legajos).order('creado_at', ORDEN)
     : conNotif;
   const lista = (data ?? []) as any[];
 
@@ -392,7 +430,11 @@ export async function misCursos(dni: string, _legajo = '', canal: 'policia' | 'e
     .sort((a, b) => String(a.fecha_inicio).localeCompare(String(b.fecha_inicio)))
     .slice(0, 20)
     .map((c) => ({ id: String(c.id), nombre: c.nombre, fecha_inicio: c.fecha_inicio, fecha_fin: c.fecha_fin, escuela: c.escuela, lugar: c.lugar ?? null, modalidad: c.modalidad ?? null }));
-  return { persona: `${p.jerarquia ?? ''} ${p.apellido}, ${p.nombre ?? ''}`.trim(), dependencia: p.dependencia ?? '', lista, abiertos };
+  const perfil: PerfilNotificacion = {
+    jerarquia: p.jerarquia ?? '', apellido: p.apellido ?? '', nombre: p.nombre ?? '', legajo: String(p.legajo ?? ''), dni: dn, dependencia: p.dependencia ?? '',
+    celularRegistrado: mascaraCelular(p.celular), emailRegistrado: mascaraEmail(p.email),
+  };
+  return { persona: `${p.jerarquia ?? ''} ${p.apellido}, ${p.nombre ?? ''}`.trim(), dependencia: p.dependencia ?? '', lista, abiertos, perfil };
 }
 
 // ── Canal especial: Servicio Penitenciario de Tucumán y otras fuerzas ──────────────────────────────────────────────────────

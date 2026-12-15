@@ -782,3 +782,34 @@ comment on column inscripciones.notificado_via is 'Canal de la notificación: MI
 create index if not exists inscripciones_sin_notificar on inscripciones (curso_id) where notificado_at is null;
 
 grant all on cursos, inscripciones to service_role;
+
+
+-- ============================================================================
+-- 0013 · Notificación obligatoria oficial: fecha y hora límite, uniforme, examen,
+--        observaciones operativas y fecha de nacimiento del personal. (Idempotente)
+-- ============================================================================
+alter table cursos add column if not exists fecha_limite_notificacion_at timestamptz;
+alter table cursos add column if not exists notif_uniforme text;
+alter table cursos add column if not exists notif_examen text;
+alter table cursos add column if not exists notif_observaciones text;
+alter table personal add column if not exists fecha_nacimiento date;
+
+-- Si el efectivo asciende y cambia su legajo, sus inscripciones lo acompañan (antes el cambio fallaba con inscripciones previas)
+do $$
+declare r record;
+begin
+  for r in
+    select c.conname
+      from pg_constraint c
+     where c.conrelid = 'public.inscripciones'::regclass
+       and c.contype = 'f'
+       and c.confrelid = 'public.personal'::regclass
+       and c.confupdtype <> 'c'
+  loop
+    execute format('alter table public.inscripciones drop constraint %I', r.conname);
+    alter table public.inscripciones
+      add constraint inscripciones_legajo_fkey foreign key (legajo) references public.personal(legajo) on update cascade;
+  end loop;
+end $$;
+
+grant all on cursos, personal, inscripciones to service_role;

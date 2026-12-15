@@ -49,6 +49,14 @@ export function pasoDestinatarios(c: Partial<Curso>) {
   return e;
 }
 
+/** Nota informativa (no bloqueante) para charlas, talleres y jornadas de menos de 15 hs cátedra. null si no corresponde. */
+export function notaActividadBreve(c: Partial<Curso>): string | null {
+  const horas = Number(c.horas || 0);
+  return horas > 0 && horas < HORAS_MINIMAS
+    ? `Actividad breve: ${horas} hs, menos de ${HORAS_MINIMAS} hs cátedra (charla, taller o jornada). Es solo informativo: podés continuar y enviarla normalmente.`
+    : null;
+}
+
 export function pasoFechas(c: Partial<Curso>) {
   const e: string[] = [], a: string[] = [];
   const ini = aFecha(c.fecha_inicio), fin = aFecha(c.fecha_fin);
@@ -65,7 +73,7 @@ export function pasoFechas(c: Partial<Curso>) {
     else if (hd > tope) e.push(`${horas} hs entre esas fechas son ${hd} hs por ${base}: no es posible. Revisá si son horas cátedra, ampliá las fechas o marcá régimen de internado.`);
     else if (hd > 8) a.push(`Carga intensa: ${hd} hs por ${base}.`);
   }
-  if (horas > 0 && horas < HORAS_MINIMAS) a.push(`El reglamento de capacitaciones fija un mínimo de ${HORAS_MINIMAS} hs; este curso tiene ${horas} hs.`);
+  // Menos de 15 hs ya NO es un error ni un aviso de alerta: es solo una nota informativa (ver notaActividadBreve)
   if (c.caracter === 'Voluntario') {
     const d = aFecha(c.inscripcion_desde), h = aFecha(c.inscripcion_hasta);
     if (!d || !h) e.push('Un curso voluntario necesita período de inscripción (apertura y cierre).');

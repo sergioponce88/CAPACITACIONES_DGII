@@ -6,9 +6,11 @@ import { redirect } from 'next/navigation';
 import { CAMPOS_CURSO, cicloActual, type Curso, DGII, EDITABLES, emisoraPorSigla, ESTADOS_CURSO, NOTA_APROBACION, OCUPAN_CUPO, PUBLICOS } from '@/lib/catalogos';
 import { agregarHistorial, auditar, curso, db, puedeGestionar, sesion } from '@/lib/datos';
 import { hoyISO, mensajeError, sumarDias } from '@/lib/formato';
+import { gruposDe } from '@/lib/catalogos';
 import { type LinkCarga, mensajeLinkCarga, refToken, tokenValido } from '@/lib/links';
 import { enviarEmail, mensajes } from '@/lib/notif';
 import { resolverTipo } from '@/lib/tipos';
+import { diaAR, fechaHoraAR, limiteDesdeInput, parsearDnis } from '@/lib/notificacion-oficial';
 import { fichaCompleta } from '@/lib/validar';
 
 const t = (f: FormData, k: string) => String(f.get(k) ?? '').trim();
@@ -336,30 +338,136 @@ export async function designar(form: FormData) {
   const { s, c } = await cursoGestionable(id);
   const legajos = form.getAll('legajo').map(String).filter(Boolean);
   if (!legajos.length) volver(`/gestion/curso/${id}?ver=designar`, 'Seleccioná al menos un efectivo.', false);
+  const r = await designarLegajos(id, c, s, legajos);
+  const aviso = await guardarNotificacionOficial(id, c, s, form);
+  await auditar(quien(s), 'designación', `${c.nombre}: ${r.conf} confirmados, ${r.espera} en espera`);
+  revalidatePath(`/gestion/curso/${id}`);
+  volver(`/gestion/curso/${id}?ver=inscriptos`, `${r.conf} confirmado(s)${r.espera ? ` y ${r.espera} en lista de espera` : ''}${r.ya ? ` · ${r.ya} ya estaba(n) inscripto(s)` : ''}. Notificalos desde «Notificar».${aviso}`, !aviso);
+}
+
+/** Inscribe como designados (vía ESCUELA) a los legajos indicados, respetando el cupo. Los ya inscriptos se omiten. */
+async function designarLegajos(id: string, c: any, s: Awaited<ReturnType<typeof sesion>>, legajos: string[]) {
+  const unicos = [...new Set(legajos)];
+  const yaInscriptos = new Set<string>();
+  for (let i = 0; i < unicos.length; i += 200) {
+    const { data } = await db().from('inscripciones').select('legajo').eq('curso_id', id).in('legajo', unicos.slice(i, i + 200));
+    (data ?? []).forEach((r: any) => yaInscriptos.add(r.legajo));
+  }
+  const nuevos = unicos.filter((l) => !yaInscriptos.has(l));
   let lugar = await libres(c);
   let conf = 0, espera = 0;
-  for (const legajo of legajos) {
+  const filas = nuevos.map((legajo) => {
     const estado = lugar > 0 ? 'CONFIRMADA' : 'ESPERA';
-    const { error } = await db().from('inscripciones').insert({ curso_id: id, legajo, via: 'ESCUELA', estado, usuario: quien(s) });
-    if (!error) { if (estado === 'CONFIRMADA') { conf++; lugar--; } else espera++; }
-  }
-  await auditar(quien(s), 'designación', `${c.nombre}: ${conf} confirmados, ${espera} en espera`);
-  // Curso obligatorio: la fecha límite de notificación se fija junto con la designación de la promoción
-  let aviso = '';
-  const limite = t(form, 'fecha_limite');
-  if (limite && c.caracter === 'Obligatorio') {
-    if (!fechaValida(limite) || limite < hoyISO()) aviso = ' La fecha límite de notificación no es válida (debe ser hoy o posterior): no se guardó.';
-    else {
-      const { error: eL } = await db().from('cursos').update({ fecha_limite_notificacion: limite, actualizado_at: new Date().toISOString() }).eq('id', id);
-      if (eL) aviso = ` No se pudo guardar la fecha límite: ${/fecha_limite_notificacion/.test(eL.message) ? 'falta ejecutar el SQL 0012 en Supabase.' : mensajeError(eL)}`;
-      else {
-        await agregarHistorial(id, quien(s), `Fecha límite de notificación: ${limite.split('-').reverse().join('/')}`);
-        await auditar(quien(s), 'notificación obligatoria · fecha límite', `${c.nombre} · ${limite}`, { entidad: 'curso', entidad_id: id, datos: { fecha_limite: limite, promociones: c.promociones ?? null } });
-      }
+    if (estado === 'CONFIRMADA') lugar--;
+    return { curso_id: id, legajo, via: 'ESCUELA', estado, usuario: quien(s) };
+  });
+  for (let i = 0; i < filas.length; i += 300) {
+    const lote = filas.slice(i, i + 300);
+    const { error } = await db().from('inscripciones').insert(lote);
+    if (!error) { lote.forEach((f) => { if (f.estado === 'CONFIRMADA') conf++; else espera++; }); continue; }
+    // Si el lote falla, se prueba de a uno para no perder al resto
+    for (const f of lote) {
+      const { error: e1 } = await db().from('inscripciones').insert(f);
+      if (!e1) { if (f.estado === 'CONFIRMADA') conf++; else espera++; }
     }
   }
+  return { conf, espera, ya: yaInscriptos.size };
+}
+
+/**
+ * Curso obligatorio: guarda la fecha y hora límite de notificación y las observaciones operativas (uniforme, examen / aula virtual, otras).
+ * Devuelve un texto de aviso (vacío si salió todo bien). Tolera que todavía no se haya corrido el SQL 0013.
+ */
+async function guardarNotificacionOficial(id: string, c: any, s: Awaited<ReturnType<typeof sesion>>, form: FormData): Promise<string> {
+  if (c.caracter !== 'Obligatorio') return '';
+  const crudo = t(form, 'fecha_limite_at');
+  const dia = t(form, 'fecha_limite');
+  const uniforme = t(form, 'notif_uniforme'), examen = t(form, 'notif_examen'), obs = t(form, 'notif_observaciones');
+  const hayCampos = form.has('notif_uniforme') || form.has('notif_examen') || form.has('notif_observaciones');
+  if (!crudo && !dia && !hayCampos) return '';
+  const cambios: Record<string, any> = { actualizado_at: new Date().toISOString() };
+  let aviso = '';
+  if (crudo) {
+    const iso = limiteDesdeInput(crudo);
+    if (!iso) aviso = ' La fecha y hora límite no es válida: no se guardó.';
+    else if (Date.parse(iso) < Date.now()) aviso = ' La fecha y hora límite ya pasó: no se guardó.';
+    else { cambios.fecha_limite_notificacion_at = iso; cambios.fecha_limite_notificacion = diaAR(iso); }
+  } else if (dia) {
+    if (!fechaValida(dia) || dia < hoyISO()) aviso = ' La fecha límite no es válida (debe ser hoy o posterior): no se guardó.';
+    else { cambios.fecha_limite_notificacion = dia; cambios.fecha_limite_notificacion_at = limiteDesdeInput(`${dia}T23:59`); }
+  } else if (form.has('fecha_limite_at')) { cambios.fecha_limite_notificacion_at = null; cambios.fecha_limite_notificacion = null; }
+  if (hayCampos) { cambios.notif_uniforme = uniforme || null; cambios.notif_examen = examen || null; cambios.notif_observaciones = obs || null; }
+  if (Object.keys(cambios).length === 1) return aviso;
+  let { error } = await db().from('cursos').update(cambios).eq('id', id);
+  if (error && /fecha_limite_notificacion_at|notif_/.test(error.message)) {
+    // Falta el SQL 0013: se guarda al menos la fecha (sin hora) y se avisa
+    const { fecha_limite_notificacion_at: _a, notif_uniforme: _b, notif_examen: _c, notif_observaciones: _d, ...basicos } = cambios;
+    const r2 = Object.keys(basicos).length > 1 ? await db().from('cursos').update(basicos).eq('id', id) : { error: null };
+    aviso += ` Falta ejecutar el SQL 0013 en Supabase: la hora límite y las observaciones no se guardaron${r2.error ? ' (tampoco la fecha: falta también el 0012)' : ''}.`;
+    error = r2.error;
+  }
+  if (error) return `${aviso} No se pudo guardar la notificación: ${mensajeError(error)}`;
+  if (!aviso.includes('0013')) {
+    const det = [cambios.fecha_limite_notificacion_at ? `límite ${fechaHoraAR(cambios.fecha_limite_notificacion_at)}` : '', hayCampos ? 'observaciones operativas' : ''].filter(Boolean).join(' · ');
+    await agregarHistorial(id, quien(s), `Notificación obligatoria: ${det || 'sin fecha límite'}`);
+    await auditar(quien(s), 'notificación obligatoria · fecha límite', `${c.nombre} · ${det || 'sin fecha'}`, {
+      entidad: 'curso', entidad_id: id,
+      datos: { fecha_limite_at: cambios.fecha_limite_notificacion_at ?? null, uniforme: uniforme || null, examen: examen || null, observaciones: obs || null, promociones: c.promociones ?? null },
+    });
+  }
+  return aviso;
+}
+
+/** Designa a todo el personal activo de los años de promoción indicados (ej.: «2020, 2027»), existan o no en la ficha del curso */
+export async function designarPorPromocion(form: FormData) {
+  const id = t(form, 'curso');
+  const { s, c } = await cursoGestionable(id);
+  const anios = [...new Set(t(form, 'anios').match(/\d{4}/g) ?? [])];
+  const ruta = `/gestion/curso/${id}?ver=designar&modo=promocion`;
+  if (!anios.length) return volver(ruta, 'Escribí al menos un año de promoción de 4 cifras (ej.: 2020).', false);
+  const grupos: string[] = c.destinatarios ?? [];
+  const legajos: string[] = []; let fuera = 0;
+  for (let desde = 0; desde < 30000; desde += 1000) {
+    const { data, error } = await db().from('personal').select('legajo, jerarquia').eq('activo', true).in('promocion', anios).order('legajo').range(desde, desde + 999);
+    if (error) return volver(ruta, mensajeError(error), false);
+    for (const p of (data ?? []) as any[]) {
+      const gs = gruposDe(p.jerarquia);
+      if (form.get('solo_destinatarios') && grupos.length && gs.length && !gs.some((g) => grupos.includes(g))) { fuera++; continue; }
+      legajos.push(p.legajo);
+    }
+    if ((data ?? []).length < 1000) break;
+  }
+  if (!legajos.length) return volver(ruta, `No hay personal activo de la(s) promoción(es) ${anios.join(', ')}.`, false);
+  const r = await designarLegajos(id, c, s, legajos);
+  const aviso = await guardarNotificacionOficial(id, c, s, form);
+  await auditar(quien(s), 'designación por promoción', `${c.nombre} · promoción ${anios.join(', ')}: ${r.conf} confirmados, ${r.espera} en espera, ${r.ya} ya inscriptos${fuera ? `, ${fuera} fuera de destinatarios` : ''}`, { entidad: 'curso', entidad_id: id, datos: { anios } });
   revalidatePath(`/gestion/curso/${id}`);
-  volver(`/gestion/curso/${id}?ver=inscriptos`, `${conf} confirmado(s)${espera ? ` y ${espera} en lista de espera` : ''}. Notificalos desde «Notificar».${aviso}`, !aviso);
+  return volver(`/gestion/curso/${id}?ver=inscriptos`, `Promoción ${anios.join(', ')}: ${r.conf} confirmado(s)${r.espera ? `, ${r.espera} en lista de espera` : ''}${r.ya ? `, ${r.ya} ya estaba(n) inscripto(s)` : ''}${fuera ? `, ${fuera} omitido(s) por no ser destinatarios` : ''}.${aviso}`, !aviso);
+}
+
+/** Designa pegando un listado de DNIs (desde Excel o texto): uno por renglón o separados por espacio, coma o punto y coma */
+export async function designarPorDnis(form: FormData) {
+  const id = t(form, 'curso');
+  const { s, c } = await cursoGestionable(id);
+  const ruta = `/gestion/curso/${id}?ver=designar&modo=dnis`;
+  const { dnis, invalidos } = parsearDnis(String(form.get('dnis') ?? ''));
+  if (!dnis.length) return volver(ruta, 'Pegá al menos un DNI válido (7 a 9 dígitos).', false);
+  if (dnis.length > 5000) return volver(ruta, 'El listado tiene más de 5.000 DNIs: dividilo en partes.', false);
+  const encontrados = new Map<string, string>(); // dni → legajo
+  for (let i = 0; i < dnis.length; i += 200) {
+    // los DNIs pueden estar guardados con o sin puntos: se busca la forma sin puntos
+    const { data, error } = await db().from('personal').select('legajo, dni').eq('activo', true).in('dni', dnis.slice(i, i + 200));
+    if (error) return volver(ruta, mensajeError(error), false);
+    (data ?? []).forEach((p: any) => encontrados.set(String(p.dni).replace(/\D/g, ''), p.legajo));
+  }
+  const faltan = dnis.filter((d) => !encontrados.has(d));
+  if (!encontrados.size) return volver(ruta, `Ninguno de los ${dnis.length} DNIs figura en el padrón activo.`, false);
+  const r = await designarLegajos(id, c, s, [...encontrados.values()]);
+  const aviso = await guardarNotificacionOficial(id, c, s, form);
+  await auditar(quien(s), 'designación por listado de DNI', `${c.nombre}: ${r.conf} confirmados, ${r.espera} en espera, ${r.ya} ya inscriptos, ${faltan.length} sin padrón`, { entidad: 'curso', entidad_id: id, datos: { recibidos: dnis.length, sin_padron: faltan.slice(0, 200) } });
+  revalidatePath(`/gestion/curso/${id}`);
+  const detalle = [faltan.length ? `${faltan.length} DNI no figuran en el padrón activo (${faltan.slice(0, 8).join(', ')}${faltan.length > 8 ? '…' : ''})` : '', invalidos.length ? `${invalidos.length} renglón(es) ignorado(s) por no ser DNI` : ''].filter(Boolean).join(' · ');
+  return volver(`/gestion/curso/${id}?ver=inscriptos`, `${r.conf} confirmado(s)${r.espera ? `, ${r.espera} en lista de espera` : ''}${r.ya ? `, ${r.ya} ya inscripto(s)` : ''}${detalle ? ` · ${detalle}` : ''}.${aviso}`, !aviso);
 }
 
 /** Fija, cambia o quita la fecha límite para que la promoción designada se notifique (solo cursos obligatorios) */
@@ -368,14 +476,9 @@ export async function guardarFechaLimiteNotificacion(form: FormData) {
   const { s, c } = await cursoGestionable(id);
   const ruta = `/gestion/curso/${id}?ver=${t(form, 'ver') === 'notificar' ? 'notificar' : 'inscriptos'}`;
   if (c.caracter !== 'Obligatorio') return volver(ruta, 'La notificación obligatoria aplica solo a cursos de carácter Obligatorio.', false);
-  const limite = t(form, 'fecha_limite');
-  if (limite && (!fechaValida(limite) || limite < hoyISO())) return volver(ruta, 'La fecha límite debe ser hoy o una fecha posterior.', false);
-  const { error } = await db().from('cursos').update({ fecha_limite_notificacion: limite || null, actualizado_at: new Date().toISOString() }).eq('id', id);
-  if (error) return volver(ruta, `${/fecha_limite_notificacion/.test(error.message) ? 'Falta ejecutar el SQL 0012 en Supabase.' : mensajeError(error)}`, false);
-  await agregarHistorial(id, quien(s), limite ? `Fecha límite de notificación: ${limite.split('-').reverse().join('/')}` : 'Fecha límite de notificación quitada');
-  await auditar(quien(s), 'notificación obligatoria · fecha límite', `${c.nombre} · ${limite || 'sin fecha'}`, { entidad: 'curso', entidad_id: id, datos: { fecha_limite: limite || null, promociones: c.promociones ?? null } });
+  const aviso = await guardarNotificacionOficial(id, c, s, form);
   revalidatePath(`/gestion/curso/${id}`); revalidatePath('/mis-cursos');
-  return volver(ruta, limite ? `Fecha límite de notificación: ${limite.split('-').reverse().join('/')}.` : 'Se quitó la fecha límite de notificación.');
+  return volver(ruta, aviso ? aviso.trim() : 'Notificación obligatoria actualizada (fecha y hora límite y observaciones).', !aviso);
 }
 
 export async function confirmar(form: FormData) {

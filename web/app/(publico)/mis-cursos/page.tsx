@@ -6,10 +6,94 @@ import { EstadoInsc } from '@/components/Etiqueta';
 import { recordarConsulta } from '@/components/FranjaCursante';
 import { ESTADOS_EXT } from '@/lib/externos';
 import { fecha, fechaHora } from '@/lib/formato';
-import { diaLocal, fueraDeTermino } from '@/lib/notificacion';
-import { confirmarNotificacion, inscribirseDirecto, misCursos, type RespuestaMisCursos } from '../acciones';
+import { fechaHoraAR, fueraDePlazo, LEYENDA_LEGAL, limiteDesdeInput, limiteVencido } from '@/lib/notificacion-oficial';
+import { type ContactoNotificacion, confirmarNotificacion, inscribirseDirecto, misCursos, type PerfilNotificacion, type RespuestaMisCursos } from '../acciones';
 
 type Canal = 'policia' | 'externo';
+
+/** Instante límite (con hora) de un curso: usa la hora cargada (SQL 0013) o, si solo hay fecha, hasta las 23:59 de ese día */
+const limiteDe = (c: any): string | null =>
+  c?.fecha_limite_notificacion_at ?? (c?.fecha_limite_notificacion ? limiteDesdeInput(`${String(c.fecha_limite_notificacion).slice(0, 10)}T23:59`) : null);
+
+const celularValido = (v: string) => { const d = v.replace(/\D/g, ''); return d.length >= 8 && d.length <= 15; };
+const emailOk = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.trim());
+
+/** Cartel oficial de notificación obligatoria (fórmula reglamentaria de la Policía de Tucumán) */
+function CartelNotificacion({ i, perfil, ocupado, onConfirmar }: { i: any; perfil?: PerfilNotificacion; ocupado: boolean; onConfirmar: (id: string, c: ContactoNotificacion) => void }) {
+  const c = i.curso ?? {};
+  const [celular, setCelular] = useState('');
+  const [email, setEmail] = useState('');
+  const [confirma, setConfirma] = useState(false);
+  const [acepta, setAcepta] = useState(false);
+  const limite = limiteDe(c);
+  const vencido = limiteVencido(limite);
+  const tieneRegistrado = !!(perfil?.celularRegistrado || perfil?.emailRegistrado);
+  const celOk = celularValido(celular) || (confirma && !!perfil?.celularRegistrado && !celular.trim());
+  const mailOk = emailOk(email) || (confirma && !!perfil?.emailRegistrado && !email.trim());
+  const listo = acepta && celOk && mailOk;
+  const fila = (k: string, v: any) => (v ? <div><span className="tenue">{k}: </span><b>{v}</b></div> : null);
+  return (
+    <div className="tarjeta" style={{ marginTop: 12 }}>
+      <div style={{ fontWeight: 700 }}>1 · Datos del curso</div>
+      <div style={{ margin: '6px 0 10px' }}>
+        {fila('Curso', c.nombre)}
+        {fila('Escuela organizadora', c.organiza || c.escuela)}
+        {fila('Modalidad', c.modalidad)}
+        {fila('Fechas', c.fecha_inicio ? `del ${fecha(c.fecha_inicio)} al ${fecha(c.fecha_fin)}` : '')}
+        {fila('Horario', c.horario)}
+        {fila('Lugar', c.lugar || (c.modalidad ? '' : 'A confirmar'))}
+        {fila('Uniforme requerido', c.notif_uniforme)}
+        {fila('Examen final / aula virtual', c.notif_examen)}
+        {fila('Observaciones', c.notif_observaciones)}
+        <p style={{ margin: '8px 0 0', fontWeight: 800, color: vencido ? '#b91c1c' : undefined }}>
+          {limite ? <>⏰ PLAZO LÍMITE PARA NOTIFICARSE: {fechaHoraAR(limite)}{vencido ? ' · ¡VENCIDO! Notificáte ahora' : ''}</> : '⏰ Notificáte lo antes posible (sin plazo límite fijado).'}
+        </p>
+      </div>
+
+      <div role="note" style={{ padding: 10, border: '2px solid #dc2626', borderRadius: 8, background: '#fff', color: '#7f1d1d', fontWeight: 600 }}>
+        ⚠️ {LEYENDA_LEGAL}
+      </div>
+
+      <div style={{ fontWeight: 700, marginTop: 12 }}>2 · Tus datos del padrón</div>
+      {perfil ? (
+        <div style={{ margin: '6px 0 10px' }}>
+          {fila('Apellido y Nombre', `${perfil.apellido}, ${perfil.nombre}`)}
+          {fila('Jerarquía', perfil.jerarquia)}
+          {fila('N.º Cargo / Legajo', perfil.legajo)}
+          {fila('D.N.I.', perfil.dni)}
+          {fila('Destino', perfil.dependencia)}
+          <div className="tenue" style={{ fontSize: 12.5 }}>Si algún dato no es correcto, avisá a tu dependencia o a la D.G.I.I.</div>
+        </div>
+      ) : null}
+
+      <div style={{ fontWeight: 700 }}>3 · Confirmá o completá tus datos de contacto</div>
+      <p className="tenue" style={{ margin: '4px 0 8px' }}>Se usan para incorporarte al grupo de WhatsApp y al aula virtual del curso: deben ser tu celular y tu correo Gmail particulares.</p>
+      <div className="fila">
+        <div className="campo"><label>Celular particular (WhatsApp)</label>
+          <input type="tel" inputMode="numeric" autoComplete="off" value={celular} onChange={(e) => setCelular(e.target.value)}
+            placeholder={perfil?.celularRegistrado ? `Registrado: ${perfil.celularRegistrado}` : 'Ej.: 3811234567 (con código de área, sin 0 ni 15)'} /></div>
+        <div className="campo"><label>Correo Gmail particular</label>
+          <input type="email" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)}
+            placeholder={perfil?.emailRegistrado ? `Registrado: ${perfil.emailRegistrado}` : 'ejemplo@gmail.com'} /></div>
+      </div>
+      {tieneRegistrado && (
+        <label style={{ display: 'block', margin: '4px 0' }}>
+          <input type="checkbox" checked={confirma} onChange={(e) => setConfirma(e.target.checked)} /> Confirmo que mi celular y mi correo registrados (los que figuran en los casilleros) son correctos y están vigentes. Si dejás un casillero vacío, se conserva el registrado.
+        </label>
+      )}
+      <label style={{ display: 'block', margin: '8px 0' }}>
+        <input type="checkbox" checked={acepta} onChange={(e) => setAcepta(e.target.checked)} /> Leí la advertencia y quedo notificado/a del carácter OBLIGATORIO del curso.
+      </label>
+      <button type="button" className="btn primario" disabled={ocupado || !listo}
+        onClick={() => onConfirmar(i.id, { celular, email, confirmaRegistrados: confirma, aceptaLeyenda: acepta })}
+        style={{ width: '100%', fontSize: 18, padding: '16px 12px', marginTop: 4 }}>
+        {ocupado ? 'Registrando…' : '✅ Confirmar notificación y datos'}
+      </button>
+      {!listo && <p className="tenue" style={{ fontSize: 12.5, margin: '6px 0 0' }}>Para habilitar el botón: completá o confirmá tu celular y tu correo, y tildá que leíste la advertencia.</p>}
+      <p className="tenue" style={{ fontSize: 12.5, margin: '6px 0 0' }}>Al confirmar quedan registrados la fecha y la hora exactas de tu notificación.</p>
+    </div>
+  );
+}
 
 export default function MisCursos() {
   const [canal, setCanal] = useState<Canal>('policia');
@@ -27,15 +111,14 @@ export default function MisCursos() {
     setAvisoInsc(r);
     if (r.ok) setRes(await misCursos(consultado.dni, '', 'policia')); // la inscripción pasa a la lista y el curso sale de los abiertos
   });
-  const notificarse = (id: string) => empezarNotif(async () => {
-    const r = await confirmarNotificacion(id, consultado.dni);
+  const notificarse = (id: string, contacto: ContactoNotificacion) => empezarNotif(async () => {
+    const r = await confirmarNotificacion(id, consultado.dni, '', contacto);
     if (r.ok) {
       const cuando = r.notificado_at ?? new Date().toISOString();
       setRes((a) => (a && 'lista' in a ? ({ ...a, lista: a.lista.map((i: any) => (i.id === id ? { ...i, notificado_at: cuando } : i)) } as RespuestaMisCursos) : a));
     }
     setAvisoNotif(`${r.ok ? '✅' : '⛔'} ${r.mensaje}`);
   });
-  const hoy = diaLocal(new Date().toISOString());
   const obligatorias = res && 'lista' in res && !res.externa
     ? res.lista.filter((i: any) => i.curso?.caracter === 'Obligatorio' && i.via !== 'AUTO' && ['CONFIRMADA', 'AVALADA'].includes(i.estado) && !i.notificado_at)
     : [];
@@ -69,29 +152,12 @@ export default function MisCursos() {
 
       {(obligatorias.length > 0 || avisoNotif) && (
         <div role="alert" style={{ margin: '14px 0', padding: 16, border: '3px solid #dc2626', borderRadius: 12, background: 'rgba(220,38,38,.08)' }}>
-          <div style={{ fontWeight: 800, fontSize: 18, color: '#b91c1c' }}>📣 NOTIFICACIÓN OBLIGATORIA POR PROMOCIÓN</div>
+          <div style={{ fontWeight: 800, fontSize: 18, color: '#b91c1c' }}>📣 NOTIFICACIÓN OBLIGATORIA</div>
+          <div className="tenue">Policía de Tucumán · D.G.I.I. · Leé con atención y confirmá tus datos para quedar notificado/a.</div>
           {avisoNotif && <p className="aviso" style={{ margin: '10px 0' }}>{avisoNotif}</p>}
-          {obligatorias.map((i: any) => {
-            const c = i.curso ?? {};
-            const limite: string | null = c.fecha_limite_notificacion ?? null;
-            const vencido = !!limite && hoy > String(limite).slice(0, 10);
-            return (
-              <div key={i.id} className="tarjeta" style={{ marginTop: 12 }}>
-                <div className="arriba"><b>{c.nombre}</b></div>
-                <div className="tenue">
-                  {c.promociones ? `Promoción ${c.promociones} · ` : ''}{c.tipo ? `${c.tipo} · ` : ''}📅 {fecha(c.fecha_inicio)} al {fecha(c.fecha_fin)} · {c.horario} · 📍 {c.lugar || c.modalidad || 'A confirmar'} · 🏫 {c.escuela}
-                </div>
-                <p style={{ margin: '8px 0 0', fontWeight: 700, color: vencido ? '#b91c1c' : undefined }}>
-                  {limite ? <>⏰ Fecha límite para notificarse: {fecha(limite)}{vencido ? ' · ¡VENCIDA! Notificáte ahora' : ''}</> : '⏰ Notificate lo antes posible (sin fecha límite fijada).'}
-                </p>
-                <button type="button" className="btn primario" disabled={notificando} onClick={() => notificarse(i.id)}
-                  style={{ width: '100%', fontSize: 18, padding: '16px 12px', marginTop: 10 }}>
-                  {notificando ? 'Registrando…' : '✅ Confirmar notificación / Me doy por notificado'}
-                </button>
-                <p className="tenue" style={{ fontSize: 12.5, margin: '6px 0 0' }}>Al confirmar queda registrada la fecha y hora de tu notificación.</p>
-              </div>
-            );
-          })}
+          {obligatorias.map((i: any) => (
+            <CartelNotificacion key={i.id} i={i} perfil={res && 'perfil' in res ? res.perfil : undefined} ocupado={notificando} onConfirmar={notificarse} />
+          ))}
         </div>
       )}
 
@@ -134,7 +200,7 @@ export default function MisCursos() {
                 {i.curso?.caracter === 'Obligatorio' && i.via !== 'AUTO' && ['CONFIRMADA', 'AVALADA'].includes(i.estado) && (
                   <div className="tenue" style={{ marginTop: 4 }}>
                     {i.notificado_at
-                      ? `✅ Notificado el ${fechaHora(i.notificado_at)}${fueraDeTermino(i.notificado_at, i.curso?.fecha_limite_notificacion) ? ' (fuera de término)' : ''}`
+                      ? `✅ Notificado el ${fechaHora(i.notificado_at)}${fueraDePlazo(i.notificado_at, limiteDe(i.curso)) ? ' (fuera de término)' : ''}`
                       : '⏳ Pendiente de notificación'}
                   </div>
                 )}

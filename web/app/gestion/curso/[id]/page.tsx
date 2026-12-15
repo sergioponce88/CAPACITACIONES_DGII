@@ -8,17 +8,18 @@ import { Mensajes } from '@/components/Mensajes';
 import { DGII, EDITABLES, ESTADOS_CURSO, ESTADOS_INSC, grupoDe, NOTA_APROBACION, VIAS } from '@/lib/catalogos';
 import { curso, db, ocupacion, puedeGestionar, sesion } from '@/lib/datos';
 import { fecha, fechaHora, hoyISO } from '@/lib/formato';
-import { estadoNotif, ETIQUETA_NOTIF, fueraDeTermino, NO_DESIGNADOS } from '@/lib/notificacion';
+import { ETIQUETA_NOTIF, NO_DESIGNADOS } from '@/lib/notificacion';
+import { fechaHoraAR, limiteAInput, limiteDesdeInput, limiteVencido, fueraDePlazo } from '@/lib/notificacion-oficial';
 import { ESTADOS_EXT } from '@/lib/externos';
 import { emailConfigurado, linkMail, linkWhatsapp, mensajes, PLANTILLAS } from '@/lib/notif';
 import { esPdf, nombreDescarga } from '@/lib/proyectos';
 import { cruces, fichaCompleta } from '@/lib/validar';
-import { cambiarEstado, cambiarEstadoA, cambiarInscripcion, confirmar, designar, guardarDestinoPlan, guardarFechaLimiteNotificacion, guardarNotas, registrarNotificaciones } from '../../acciones';
+import { cambiarEstado, cambiarEstadoA, cambiarInscripcion, confirmar, designar, designarPorDnis, designarPorPromocion, guardarDestinoPlan, guardarFechaLimiteNotificacion, guardarNotas, registrarNotificaciones } from '../../acciones';
 import { rechazarAltaProvisoria, verificarIdentidad } from '../../padron';
 import { cambiarExterno, confirmarExterno } from './externos';
 
 export const dynamic = 'force-dynamic';
-type Q = { ver?: string; q?: string; modo?: string; dep?: string; tipo?: string; ok?: string; error?: string };
+type Q = { ver?: string; q?: string; modo?: string; dep?: string; anio?: string; tipo?: string; ok?: string; error?: string };
 
 /** Botones de cambio de estado para D.G.I.I. (los que piden motivo usan el comentario) */
 const DGII_ACCIONES: Record<string, { estado: string; texto: string; motivo?: boolean }[]> = {
@@ -38,7 +39,12 @@ export default async function CursoGestion({ params, searchParams }: { params: P
   const gestiona = puedeGestionar(s, c);
   if (!gestiona && c.propone !== s.mia) return <div className="aviso error">No tiene acceso a este curso.</div>;
   const conInscripcion = ['APROBADO', 'PUBLICADO', 'EN_CURSO', 'FINALIZADO'].includes(c.estado) && gestiona;
-  const ver = q.ver ?? 'ficha';
+  // Curso obligatorio aprobado y todavía sin personal designado: se abre directo el panel para designar
+  const { count: nDesignados } = conInscripcion && c.caracter === 'Obligatorio'
+    ? await db().from('inscripciones').select('id', { count: 'exact', head: true }).eq('curso_id', id).neq('via', 'AUTO')
+    : { count: 0 };
+  const sinDesignar = conInscripcion && c.caracter === 'Obligatorio' && !nDesignados;
+  const ver = q.ver ?? (sinDesignar ? 'designar' : 'ficha');
   const oc = (await ocupacion([id]))[id] ?? { ocupados: 0, pendientes: 0, espera: 0 };
   // Solicitudes de otras fuerzas pendientes de validación (si aún no se corrió el SQL 0010, queda en 0)
   const { count: nExtPend } = conInscripcion
@@ -61,7 +67,7 @@ export default async function CursoGestion({ params, searchParams }: { params: P
   // Quien cargó el curso como referente de una Escuela/Unidad (aunque también tenga rol D.G.I.I.)
   const comoReferente = c.propone === s.mia && s.mia !== DGII;
   const tambienDecide = s.esGestion || ['dgii', 'admin'].includes(String((s as any).rol ?? '').toLowerCase());
-  const pest = [['ficha', 'Ficha'], ...(conInscripcion ? [['inscriptos', `Inscriptos (${oc.ocupados}/${c.cupo})${nPadron ? ` · ⚠️ ${nPadron} a verificar` : ''}`], ['externos', `Otras fuerzas${nExtPend ? ` (${nExtPend} pendientes)` : ''}`], ['designar', 'Designar personal'], ['notas', 'Asistencia y notas'], ['notificar', 'Notificar']] : [])];
+  const pest = [['ficha', 'Ficha'], ...(conInscripcion ? [['inscriptos', `Inscriptos (${oc.ocupados}/${c.cupo})${nPadron ? ` · ⚠️ ${nPadron} a verificar` : ''}`], ['externos', `Otras fuerzas${nExtPend ? ` (${nExtPend} pendientes)` : ''}`], ['designar', c.caracter === 'Obligatorio' ? '👥 Designar personal (obligatorio)' : 'Designar personal'], ['notas', 'Asistencia y notas'], ['notificar', 'Notificar']] : [])];
 
   return (
     <>
@@ -86,6 +92,12 @@ export default async function CursoGestion({ params, searchParams }: { params: P
           <div className="obs-banner-t">⛔ Observación pendiente de corregir</div>
           <p className="obs-banner-texto">{c.observaciones || 'Sin detalle de la observación: revisá el historial.'}</p>
           {editable && <p className="obs-banner-guia"><Link className="btn chico" href={`/gestion/curso/${id}/editar`}>✏️ Corregir ahora</Link></p>}
+        </div>
+      )}
+      {conInscripcion && c.caracter === 'Obligatorio' && ver !== 'designar' && (
+        <div className="aviso" style={{ border: '1px solid #dc2626' }}>
+          📣 <b>Curso obligatorio.</b> {nDesignados ? `${nDesignados} designado(s).` : 'Todavía no hay personal designado.'}{' '}
+          <Link className="btn chico primario" href="?ver=designar">👥 Designar personal por promoción o listado de DNIs</Link>
         </div>
       )}
       {pest.length > 1 && (
@@ -233,27 +245,51 @@ const inscriptosDe = async (id: string) => {
   return ((data ?? []) as any[]).map((i) => ({ ...i, p: i.personal ?? {} }));
 };
 
-/** Fecha límite de notificación: consulta aparte para no fallar si todavía no se corrió el SQL 0012 */
-async function limiteNotificacion(id: string): Promise<string | null> {
-  const { data, error } = await db().from('cursos').select('fecha_limite_notificacion').eq('id', id).maybeSingle();
-  return error ? null : ((data as any)?.fecha_limite_notificacion ?? null);
+type NotifCfg = { at: string | null; uniforme: string; examen: string; obs: string };
+
+/** Fecha y hora límite + observaciones operativas. Consulta aparte para no fallar si todavía no se corrieron los SQL 0012 / 0013 */
+async function limiteNotificacion(id: string): Promise<NotifCfg> {
+  const completo = await db().from('cursos').select('fecha_limite_notificacion, fecha_limite_notificacion_at, notif_uniforme, notif_examen, notif_observaciones').eq('id', id).maybeSingle();
+  let d: any = completo.data;
+  if (completo.error) {
+    const basico = await db().from('cursos').select('fecha_limite_notificacion').eq('id', id).maybeSingle();
+    d = basico.error ? null : basico.data;
+  }
+  const at: string | null = d?.fecha_limite_notificacion_at ?? (d?.fecha_limite_notificacion ? limiteDesdeInput(`${d.fecha_limite_notificacion}T23:59`) : null);
+  return { at, uniforme: d?.notif_uniforme ?? '', examen: d?.notif_examen ?? '', obs: d?.notif_observaciones ?? '' };
 }
 
-function FormLimite({ id, limite, ver }: { id: string; limite: string | null; ver: string }) {
+/** Campos de la notificación obligatoria que se agregan a los formularios de designación */
+function BloqueNotif({ cfg }: { cfg: NotifCfg | null }) {
   return (
-    <form action={guardarFechaLimiteNotificacion} className="fila" style={{ alignItems: 'flex-end' }}>
+    <div className="campo" style={{ border: '1px solid #dc2626', borderRadius: 8, padding: '8px 12px', margin: '10px 0' }}>
+      <label>📣 Fecha y hora límite para notificarse (hora de Tucumán)</label>
+      <input type="datetime-local" name="fecha_limite_at" defaultValue={limiteAInput(cfg?.at)} />
+      <span className="tenue">Ej.: 05/11/2026 10:00 hs. Los designados verán el cartel oficial en «Mis cursos» y deberán confirmar sus datos de contacto.</span>
+      <label style={{ marginTop: 8 }}>Uniforme requerido (opcional)</label>
+      <input name="notif_uniforme" defaultValue={cfg?.uniforme ?? ''} placeholder="Ej.: uniforme de servicio completo" maxLength={200} />
+      <label style={{ marginTop: 8 }}>Examen final / aula virtual (opcional)</label>
+      <input name="notif_examen" defaultValue={cfg?.examen ?? ''} placeholder="Ej.: examen final 20/11/2026 presencial · aula virtual: enlace por WhatsApp" maxLength={300} />
+      <label style={{ marginTop: 8 }}>Otras observaciones operativas (opcional)</label>
+      <textarea name="notif_observaciones" rows={2} defaultValue={cfg?.obs ?? ''} maxLength={600} />
+    </div>
+  );
+}
+
+function FormLimite({ id, limite, ver }: { id: string; limite: NotifCfg | null; ver: string }) {
+  return (
+    <form action={guardarFechaLimiteNotificacion}>
       <input type="hidden" name="curso" value={id} /><input type="hidden" name="ver" value={ver} />
-      <div className="campo"><label>Fecha límite para notificarse</label><input type="date" name="fecha_limite" defaultValue={limite ?? ''} min={hoyISO()} /></div>
-      <button className="btn chico" style={{ flex: 'none' }}>💾 Guardar fecha límite</button>
+      <BloqueNotif cfg={limite} />
+      <button className="btn chico">💾 Guardar fecha y hora límite y observaciones</button>
     </form>
   );
 }
 
 /** Notificación obligatoria por promoción: estado de cada efectivo designado en un curso obligatorio */
-function PanelNotificacion({ c, lista, limite }: { c: any; lista: any[]; limite: string | null }) {
-  const hoy = hoyISO();
+function PanelNotificacion({ c, lista, limite }: { c: any; lista: any[]; limite: NotifCfg | null }) {
   const designados = lista.filter((i) => !NO_DESIGNADOS.includes(i.estado) && i.via !== 'AUTO');
-  const filas = designados.map((i) => ({ i, e: estadoNotif(i.notificado_at, limite, hoy) }));
+  const filas = designados.map((i) => ({ i, e: (i.notificado_at ? 'NOTIFICADO' : limiteVencido(limite?.at) ? 'VENCIDO' : 'PENDIENTE') as 'NOTIFICADO' | 'VENCIDO' | 'PENDIENTE' }));
   const n = { NOTIFICADO: 0, PENDIENTE: 0, VENCIDO: 0 } as Record<string, number>;
   filas.forEach((f) => { n[f.e]++; });
   return (
@@ -262,12 +298,13 @@ function PanelNotificacion({ c, lista, limite }: { c: any; lista: any[]; limite:
         <div className="sub-titulo" style={{ flex: 'none' }}>📣 Notificación obligatoria{c.promociones ? ` · Promoción ${c.promociones}` : ''}</div>
         <div className="fila" style={{ flex: 'none' }}>
           <a className="btn chico" href={`/gestion/curso/${c.id}/notificaciones?f=acta`} target="_blank" rel="noreferrer">📄 Acta de notificaciones</a>
-          <a className="btn chico" href={`/gestion/curso/${c.id}/notificaciones?f=csv`}>⬇️ Listado (CSV)</a>
+          <a className="btn chico primario" href={`/gestion/curso/${c.id}/planilla`} target="_blank" rel="noreferrer">📋 Planilla oficial (imprimir / PDF)</a>
+          <a className="btn chico" href={`/gestion/curso/${c.id}/planilla?f=csv`}>⬇️ Planilla oficial (CSV)</a>
         </div>
       </div>
       <FormLimite id={c.id} limite={limite} ver="inscriptos" />
       <p className="tenue" style={{ margin: '8px 0' }}>
-        {limite ? `Vence el ${fecha(limite)}.` : 'Sin fecha límite fijada.'} ✅ Notificados: {n.NOTIFICADO} · ⏳ Pendientes: {n.PENDIENTE} · ⚠️ Vencidos: {n.VENCIDO}. El efectivo se notifica ingresando a «Mis cursos» con su DNI y legajo.
+        {limite?.at ? `Vence el ${fechaHoraAR(limite.at)}.` : 'Sin fecha límite fijada.'} ✅ Notificados: {n.NOTIFICADO} · ⏳ Pendientes: {n.PENDIENTE} · ⚠️ Vencidos: {n.VENCIDO}. El efectivo se notifica ingresando a «Mis cursos» con su DNI.
       </p>
       {!filas.length ? <p className="tenue">Todavía no hay personal designado.</p> : (
         <div style={{ overflowX: 'auto' }}>
@@ -278,7 +315,7 @@ function PanelNotificacion({ c, lista, limite }: { c: any; lista: any[]; limite:
                 <td>{i.legajo}</td><td>{i.p.jerarquia} {i.p.apellido}, {i.p.nombre}</td><td className="tenue">{i.p.dependencia}</td>
                 <td><span className={`etiqueta ${ETIQUETA_NOTIF[e].clase}`}>
                   {ETIQUETA_NOTIF[e].icono} {e === 'NOTIFICADO' ? `Notificado (${fechaHora(i.notificado_at)})` : ETIQUETA_NOTIF[e].texto}</span>
-                  {fueraDeTermino(i.notificado_at, limite) && <span className="tenue"> · fuera de término</span>}</td>
+                  {fueraDePlazo(i.notificado_at, limite?.at) && <span className="tenue"> · fuera de término</span>}</td>
               </tr>
             ))}</tbody>
           </table>
@@ -410,11 +447,12 @@ async function Externos({ c }: { c: any }) {
 }
 
 async function Designar({ c, q }: { c: any; q: Q }) {
-  const modo = q.modo ?? (c.promociones ? 'promocion' : 'buscar');
+  const modo = q.modo ?? (c.promociones || c.caracter === 'Obligatorio' ? 'promocion' : 'buscar');
+  const anioTxt = (q.anio ?? c.promociones ?? '').toString();
   const ya = new Set((await inscriptosDe(c.id)).map((i) => i.legajo));
   let cand: any[] = [];
   if (modo === 'promocion') {
-    const promos = String(c.promociones ?? '').match(/\d{4}/g) ?? [];
+    const promos = [...new Set(anioTxt.match(/\d{4}/g) ?? [])];
     if (promos.length) cand = (await db().from('personal').select('*').eq('activo', true).in('promocion', promos).order('apellido').limit(1000)).data ?? [];
   } else if (modo === 'dependencia' && q.dep) {
     cand = (await db().from('personal').select('*').eq('activo', true).eq('dependencia', q.dep).order('apellido').limit(1000)).data ?? [];
@@ -428,11 +466,14 @@ async function Designar({ c, q }: { c: any; q: Q }) {
   const { data: depsP } = modo === 'dependencia' ? await db().from('personal').select('dependencia').eq('activo', true).limit(20000) : { data: [] };
   const deps = [...new Set((depsP ?? []).map((d: any) => d.dependencia).filter(Boolean))].sort();
   const oc = (await ocupacion([c.id]))[c.id]?.ocupados ?? 0;
-  const limiteActual = c.caracter === 'Obligatorio' ? await limiteNotificacion(c.id) : null;
+  const obligatorio = c.caracter === 'Obligatorio';
+  const cfg = obligatorio ? await limiteNotificacion(c.id) : null;
   return (
-    <div className="panel">
+    <div className="panel" style={obligatorio ? { borderColor: '#dc2626' } : undefined}>
+      {obligatorio && <div className="sub-titulo">📣 Designar personal · notificación obligatoria</div>}
       <div className="pestanas">
         <Link href="?ver=designar&modo=promocion" className={modo === 'promocion' ? 'activa' : ''}>Por promoción</Link>
+        <Link href="?ver=designar&modo=dnis" className={modo === 'dnis' ? 'activa' : ''}>Listado de DNIs</Link>
         <Link href="?ver=designar&modo=dependencia" className={modo === 'dependencia' ? 'activa' : ''}>Por dependencia</Link>
         <Link href="?ver=designar&modo=buscar" className={modo === 'buscar' ? 'activa' : ''}>Buscar</Link>
       </div>
@@ -441,18 +482,42 @@ async function Designar({ c, q }: { c: any; q: Q }) {
       {modo === 'dependencia' && <form className="fila"><input type="hidden" name="ver" value="designar" /><input type="hidden" name="modo" value="dependencia" />
         <select name="dep" defaultValue={q.dep ?? ''}><option value="">Elegí la dependencia…</option>{deps.map((d) => <option key={d}>{d}</option>)}</select>
         <button className="btn" style={{ flex: 'none' }}>Ver personal</button></form>}
-      {modo === 'promocion' && <p className="tenue">{c.promociones ? `Personal de la(s) promoción(es) ${c.promociones}.` : 'Este curso no tiene promociones cargadas.'}</p>}
+      {modo === 'promocion' && (
+        <>
+          <form className="fila" style={{ alignItems: 'flex-end' }}>
+            <input type="hidden" name="ver" value="designar" /><input type="hidden" name="modo" value="promocion" />
+            <div className="campo"><label>Año(s) de promoción</label><input name="anio" defaultValue={anioTxt} placeholder="Ej.: 2020 o 2020, 2027" /></div>
+            <button className="btn" style={{ flex: 'none' }}>Ver personal</button>
+          </form>
+          {!(anioTxt.match(/\d{4}/g) ?? []).length && <p className="tenue">Escribí uno o más años de promoción de 4 cifras.</p>}
+          {(anioTxt.match(/\d{4}/g) ?? []).length > 0 && (
+            <form action={designarPorPromocion} style={{ margin: '8px 0' }}>
+              <input type="hidden" name="curso" value={c.id} /><input type="hidden" name="anios" value={anioTxt} />
+              {obligatorio && <BloqueNotif cfg={cfg} />}
+              <label className="tenue"><input type="checkbox" name="solo_destinatarios" value="1" defaultChecked /> Omitir a quienes no pertenezcan a los destinatarios del curso ({(c.destinatarios ?? []).join(', ') || 'todos'})</label>
+              <div><button className="btn primario" style={{ marginTop: 8 }}>👥 Designar a TODA la promoción {[...new Set(anioTxt.match(/\d{4}/g) ?? [])].join(', ')}</button></div>
+            </form>
+          )}
+        </>
+      )}
+      {modo === 'dnis' && (
+        <form action={designarPorDnis}>
+          <input type="hidden" name="curso" value={c.id} />
+          <div className="campo">
+            <label>Listado de DNIs (pegá la columna desde Excel o escribilos separados por renglón, coma o espacio)</label>
+            <textarea name="dnis" rows={8} placeholder={'30123456\n28.456.789\n31234567'} required />
+            <span className="tenue">Hasta 5.000 DNIs. Se aceptan con o sin puntos. Se avisa cuáles no figuran en el padrón activo.</span>
+          </div>
+          {obligatorio && <BloqueNotif cfg={cfg} />}
+          <button className="btn primario">👥 Designar el listado</button>
+        </form>
+      )}
       <p className="tenue">Lugares libres: {Math.max(0, c.cupo - oc)}. Los que excedan el cupo quedan en lista de espera.</p>
       {cand.length > 0 ? (
         <form action={designar}>
           <input type="hidden" name="curso" value={c.id} />
-          {c.caracter === 'Obligatorio' && (
-            <div className="campo" style={{ border: '1px solid #dc2626', borderRadius: 8, padding: '8px 12px', marginBottom: 10 }}>
-              <label>📣 Fecha límite para notificarse (curso obligatorio)</label>
-              <input type="date" name="fecha_limite" defaultValue={limiteActual ?? ''} min={hoyISO()} />
-              <span className="tenue">Los designados verán un aviso destacado en «Mis cursos» y deberán confirmar que se dan por notificados.</span>
-            </div>
-          )}
+          <p className="tenue">Tildá a quienes querés designar de a uno:</p>
+          {obligatorio && <BloqueNotif cfg={cfg} />}
           <table className="tabla"><tbody>
             {cand.map((p) => {
               const fuera = grupos.size > 0 && grupoDe(p.jerarquia) && !grupos.has(grupoDe(p.jerarquia)!);
@@ -465,7 +530,7 @@ async function Designar({ c, q }: { c: any; q: Q }) {
           </tbody></table>
           <button className="btn primario" style={{ marginTop: 10 }}>Designar seleccionados</button>
         </form>
-      ) : <p className="tenue">Sin candidatos para agregar.</p>}
+      ) : modo === 'dnis' || (modo === 'promocion' && (anioTxt.match(/\d{4}/g) ?? []).length === 0) ? null : <p className="tenue">Sin candidatos para agregar.</p>}
     </div>
   );
 }
