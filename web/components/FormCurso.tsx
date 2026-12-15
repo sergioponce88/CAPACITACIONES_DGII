@@ -99,7 +99,7 @@ const OBS_CAMPOS: { k: string; paso: number; re: RegExp }[] = [
   { k: 'requisitos', paso: 7, re: /\brequisitos?\b/ },
   { k: 'normativa', paso: 7, re: /\bnormativa\b|\bley\b|\bdecreto\b/ },
   { k: 'certifica', paso: 7, re: /\bcertificacion\b|\bcertificado\b/ },
-  { k: 'difusion', paso: 7, re: /\bcartelera\b|\bdifusion\b/ },
+  { k: 'difusion', paso: 7, re: /\bcartelera\b|\bcursos disponibles\b|\bdifusion\b/ },
   { k: 'adjunto', paso: 7, re: /\bproyecto adjunto\b|\barchivo\b|\badjunt[oa]\b|\bpdf\b|\bword\b/ },
 ];
 const sinTildes = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -855,7 +855,7 @@ export function FormCurso({
             <Campo obs={m('certifica')} etiqueta="Certificación que se entrega" ejemplo="Certificado de aprobación con carga horaria">
               <input value={c.certifica ?? ''} onChange={(e) => poner('certifica', e.target.value)} />
             </Campo>
-            <Campo obs={m('difusion')} etiqueta="Texto breve para la cartelera" ayuda="Dos frases para invitar a anotarse (máx. 400 letras).">
+            <Campo obs={m('difusion')} etiqueta="Texto breve para Cursos disponibles" ayuda="Dos frases para invitar a anotarse (máx. 400 letras).">
               <textarea rows={2} maxLength={400} value={c.difusion ?? ''} onChange={(e) => poner('difusion', e.target.value)} />
             </Campo>
             <Campo obs={m('adjunto')} etiqueta="Proyecto / Programa oficial (opcional)" ayuda="Adjuntá el documento completo en PDF o Word (.pdf, .doc, .docx · máximo 10 MB). D.G.I.I. lo descarga para anexarlo a la Planificación Anual.">

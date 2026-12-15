@@ -113,7 +113,7 @@ export async function cambiarEstado(form: FormData) {
   let final = nuevo;
   const destino: Record<string, any> = {};
   if (decideDGII(s) && actual === 'ENVIADO' && nuevo === 'APROBADO') {
-    if (!destCart && !destPlan) volver(ruta, 'Elegí al menos un destino: Cartelera Pública y/o Calendario Anual del Plan Anual.', false);
+    if (!destCart && !destPlan) volver(ruta, 'Elegí al menos un destino: Cursos disponibles y/o Calendario Anual del Plan Anual.', false);
     if (destCart) final = 'PUBLICADO';
     destino.en_plan_anual = destPlan;
     destino.plan_anual_at = destPlan ? ahora : null;
@@ -134,7 +134,7 @@ export async function cambiarEstado(form: FormData) {
   }
   if (error) volver(ruta, mensajeError(error), false);
   const detalleDestino = destino.destino_publicacion
-    ? ` · destino: ${[destino.destino_publicacion !== 'PLAN_ANUAL' ? 'Cartelera Pública' : '', destino.en_plan_anual ? `Calendario Anual ${c!.ciclo}` : ''].filter(Boolean).join(' + ')}`
+    ? ` · destino: ${[destino.destino_publicacion !== 'PLAN_ANUAL' ? 'Cursos disponibles' : '', destino.en_plan_anual ? `Calendario Anual ${c!.ciclo}` : ''].filter(Boolean).join(' + ')}`
     : '';
   // El comentario queda en el historial (visible para la escuela/referente) y en «observaciones» para que lo corrija y reenvíe
   await agregarHistorial(id, quien(s), `Estado → ${ESTADOS_CURSO[final].texto}${detalleDestino}`, comentario);
@@ -155,7 +155,7 @@ export async function guardarDestinoPlan(form: FormData) {
   if (!['APROBADO', 'PUBLICADO', 'EN_CURSO', 'FINALIZADO'].includes(estado)) return volver(ruta, 'Solo los cursos aprobados pueden integrarse al calendario anual.', false);
   const plan = form.get('dest_plan') === 'on';
   const enCartelera = ['PUBLICADO', 'EN_CURSO', 'FINALIZADO'].includes(estado);
-  if (!plan && !enCartelera) return volver(ruta, 'Un curso aprobado sin publicar necesita al menos un destino: publicalo en cartelera o dejalo en el calendario anual.', false);
+  if (!plan && !enCartelera) return volver(ruta, 'Un curso aprobado sin publicar necesita al menos un destino: publicalo en cursos disponibles o dejalo en el calendario anual.', false);
   const { error } = await db().from('cursos').update({
     en_plan_anual: plan, plan_anual_at: plan ? new Date().toISOString() : null,
     destino_publicacion: plan ? (enCartelera ? 'AMBOS' : 'PLAN_ANUAL') : 'CARTELERA', actualizado_at: new Date().toISOString(),

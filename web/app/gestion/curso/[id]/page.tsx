@@ -20,7 +20,7 @@ type Q = { ver?: string; q?: string; modo?: string; dep?: string; tipo?: string;
 /** Botones de cambio de estado para D.G.I.I. (los que piden motivo usan el comentario) */
 const DGII_ACCIONES: Record<string, { estado: string; texto: string; motivo?: boolean }[]> = {
   ENVIADO: [{ estado: 'APROBADO', texto: '✅ Aprobar con el destino elegido' }, { estado: 'OBSERVADO', texto: '↩️ Observar', motivo: true }, { estado: 'RECHAZADO', texto: '⛔ Rechazar', motivo: true }],
-  APROBADO: [{ estado: 'PUBLICADO', texto: '📢 Publicar en cartelera' }, { estado: 'OBSERVADO', texto: '↩️ Observar', motivo: true }],
+  APROBADO: [{ estado: 'PUBLICADO', texto: '📢 Publicar en cursos disponibles' }, { estado: 'OBSERVADO', texto: '↩️ Observar', motivo: true }],
   PUBLICADO: [{ estado: 'EN_CURSO', texto: '▶️ Iniciar cursada' }, { estado: 'SUSPENDIDO', texto: '⏸️ Suspender', motivo: true }],
   EN_CURSO: [{ estado: 'FINALIZADO', texto: '🏁 Finalizar' }],
   SUSPENDIDO: [{ estado: 'PUBLICADO', texto: '📢 Volver a publicar' }],
@@ -170,9 +170,9 @@ async function Ficha({ c, s, proyecto, extra, descarga }: { c: any; s: Awaited<R
               <fieldset style={{ margin: '10px 0 0', border: '1px solid var(--acento)', borderRadius: 8, padding: '8px 12px' }}>
                 <legend><b>¿Qué destino se le da al aprobar?</b> <span className="tenue">(una o ambas)</span></legend>
                 <input type="hidden" name="dest_visible" value="1" />
-                <label style={{ display: 'block', margin: '4px 0' }}><input type="checkbox" name="dest_cartelera" /> 📢 Publicar en Cartelera Pública (inscripción abierta)</label>
+                <label style={{ display: 'block', margin: '4px 0' }}><input type="checkbox" name="dest_cartelera" /> 📢 Publicar en Cursos disponibles (inscripción abierta)</label>
                 <label style={{ display: 'block', margin: '4px 0' }}><input type="checkbox" name="dest_plan" defaultChecked /> 🗓️ Incorporar al Calendario Anual Vigente / Gran Propuesta del Plan Anual {c.ciclo}</label>
-                <p className="tenue" style={{ margin: '4px 0 0' }}>Sin cartelera, el curso queda aprobado y reservado en el calendario anual; se publica después con «Publicar en cartelera».</p>
+                <p className="tenue" style={{ margin: '4px 0 0' }}>Sin publicar en cursos disponibles, el curso queda aprobado y reservado en el calendario anual; se publica después con «Publicar en cursos disponibles».</p>
               </fieldset>
             )}
             {editaPlan && (
@@ -180,7 +180,7 @@ async function Ficha({ c, s, proyecto, extra, descarga }: { c: any; s: Awaited<R
                 <legend><b>Destino</b></legend>
                 <input type="hidden" name="dest_plan_visible" value="1" />
                 <input type="hidden" name="volver" value={`/gestion/curso/${c.id}`} />
-                <p className="tenue" style={{ margin: '0 0 4px' }}>{['PUBLICADO', 'EN_CURSO'].includes(estadoC) ? '📢 Ya está en Cartelera Pública.' : '📢 Aún no está en cartelera: «Publicar en cartelera» abre la inscripción.'}</p>
+                <p className="tenue" style={{ margin: '0 0 4px' }}>{['PUBLICADO', 'EN_CURSO'].includes(estadoC) ? '📢 Ya está en Cursos disponibles.' : '📢 Aún no está en cursos disponibles: «Publicar en cursos disponibles» abre la inscripción.'}</p>
                 <label style={{ display: 'block', margin: '4px 0' }}><input type="checkbox" name="dest_plan" defaultChecked={!!extra.en_plan_anual} /> 🗓️ En el Calendario Anual / Gran Propuesta del Plan Anual {c.ciclo}</label>
                 <button formAction={guardarDestinoPlan} className="btn chico" style={{ marginTop: 6 }}>💾 Guardar destino del plan</button>
               </fieldset>
@@ -213,7 +213,7 @@ async function Ficha({ c, s, proyecto, extra, descarga }: { c: any; s: Awaited<R
           <div className="panel"><div className="sub-titulo">Difusión</div>
             <p className="tenue" style={{ whiteSpace: 'pre-wrap' }}>{mensajes.difusion(c)}</p>
             <div className="fila"><Copiar texto={mensajes.difusion(c)} />
-              <a className="btn chico" style={{ flex: 'none' }} href={`/curso/${c.id}`} target="_blank" rel="noreferrer">Ver en cartelera</a></div>
+              <a className="btn chico" style={{ flex: 'none' }} href={`/curso/${c.id}`} target="_blank" rel="noreferrer">Ver en cursos disponibles</a></div>
           </div>
         )}
       </div>

@@ -76,7 +76,7 @@ export default async function Estado() {
           ))}
         </tbody></table>
       </div>
-      <p className="tenue"><Link href="/instalar">Crear administrador</Link> · <Link href="/login">Ingresar</Link> · <Link href="/">Cartelera</Link></p>
+      <p className="tenue"><Link href="/instalar">Crear administrador</Link> · <Link href="/login">Ingresar</Link> · <Link href="/">Cursos disponibles</Link></p>
     </main>
   );
 }

@@ -3,6 +3,7 @@ import { EstadoCurso } from '@/components/Etiqueta';
 import { Mensajes } from '@/components/Mensajes';
 import { cicloActual, type Curso, ESTADOS_CURSO } from '@/lib/catalogos';
 import { db, dependencias, sesion, sigla } from '@/lib/datos';
+import { nombreArchivo } from '@/lib/fichaDatos';
 import { fecha, MESES_CORTOS } from '@/lib/formato';
 import { decideDGII, etiquetaDestino, planAprobado } from '@/lib/proyectos';
 import { similitud } from '@/lib/validar';
@@ -62,7 +63,7 @@ export default async function Plan({ searchParams }: { searchParams: Promise<{ c
       </div>
       <div className="grilla g4" style={{ marginBottom: 14 }}>
         <div className="kpi"><span>Aprobados en el plan</span><b>{filas.length}</b></div>
-        <div className="kpi"><span>📢 En cartelera</span><b>{enCartelera}</b></div>
+        <div className="kpi"><span>📢 En cursos disponibles</span><b>{enCartelera}</b></div>
         <div className="kpi"><span>🗓️ Reservados en calendario</span><b>{reservados}</b></div>
         <div className="kpi"><span>📎 Con documento listo</span><b>{conDoc} / {filas.length}</b></div>
         <div className="kpi"><span>🎓 Carreras de años anteriores en curso</span><b>{heredadas.length}</b></div>
@@ -73,35 +74,47 @@ export default async function Plan({ searchParams }: { searchParams: Promise<{ c
         {!filas.length ? <p className="tenue">Todavía no hay cursos aprobados en este ciclo.</p> : (
           <div style={{ overflowX: 'auto' }}>
             <table className="tabla">
-              <thead><tr><th>N°</th><th>Escuela / Unidad</th><th>Curso</th><th>Fechas</th><th>Estado</th><th>Destino</th></tr></thead>
+              <thead><tr><th>N°</th><th>Escuela / Unidad</th><th>Curso</th><th>Fechas</th><th>Estado</th><th>Destino</th><th>Descargar</th></tr></thead>
               <tbody>{filas.map((f) => (
                 <tr key={f.c.id}>
                   <td>{String(f.n).padStart(2, '0')}</td>
                   <td>{f.escuela}</td>
                   <td>
                     <Link href={`/gestion/curso/${f.c.id}`}>{f.cursada ? '🎓 ' : ''}{f.c.nombre}{f.c.edicion ? ` · ${f.c.edicion}` : ''}</Link>
-                    {f.cursada && (
+                    {!!f.cursada && (
                       <div><span className="etiqueta celeste">{f.cursada.etiqueta}</span>
-                        {f.cursada.continuacion && <span className="tenue"> · {f.cursada.activos > 0 ? `${f.cursada.activos} cursantes activos` : 'cohorte programada'}</span>}</div>
+                        {!!f.cursada.continuacion && <span className="tenue"> · {f.cursada.activos > 0 ? `${f.cursada.activos} cursantes activos` : 'cohorte programada'}</span>}</div>
                     )}
                   </td>
                   <td className="tenue" style={{ whiteSpace: 'nowrap' }}>{fecha(f.c.fecha_inicio)} al {fecha(f.c.fecha_fin)}</td>
                   <td><EstadoCurso estado={f.c.estado} /></td>
                   <td>{f.enCartelera
-                    ? <span className="etiqueta">📢 En cartelera{f.enCalendario ? ' + 🗓️ calendario' : ''}</span>
+                    ? <span className="etiqueta">📢 En cursos disponibles{f.enCalendario ? ' + 🗓️ calendario' : ''}</span>
                     : <span className="etiqueta ambar">🗓️ Reservado · programado {f.c.ciclo}</span>}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      <a className="btn chico" href={`/gestion/plan/propuesta/${f.c.id}?f=pdf&${qPlan}`}
+                        download={nombreArchivo(f.n, sigla(deps, f.escuela), f.c.nombre, ciclo, 'pdf')} title={nombreArchivo(f.n, sigla(deps, f.escuela), f.c.nombre, ciclo, 'pdf')}>PDF</a>
+                      <a className="btn chico" href={`/gestion/plan/propuesta/${f.c.id}?f=doc&${qPlan}`}
+                        download={nombreArchivo(f.n, sigla(deps, f.escuela), f.c.nombre, ciclo, 'doc')} title={nombreArchivo(f.n, sigla(deps, f.escuela), f.c.nombre, ciclo, 'doc')}>Word</a>
+                    </div>
+                  </td>
                 </tr>
               ))}</tbody>
             </table>
           </div>
         )}
-        <p className="tenue">«En cartelera»: publicado con inscripción abierta. «Reservado»: aprobado y programado en el calendario anual, todavía sin publicar. 🎓: carrera de varios años; figura en cada año que abarca mientras tenga cursantes activos.</p>
+        <p className="tenue">«En cursos disponibles»: publicado con inscripción abierta. «Reservado»: aprobado y programado en el calendario anual, todavía sin publicar. 🎓: carrera de varios años; figura en cada año que abarca mientras tenga cursantes activos.</p>
       </div>
 
       <div className="panel">
         <div className="fila" style={{ justifyContent: 'space-between' }}>
           <div className="sub-titulo" style={{ flex: 'none' }}>Documentos de los proyectos aprobados ({conDoc} de {filas.length} listos para anexar)</div>
-          <a className="btn chico" style={{ flex: 'none' }} href={`/gestion/plan/indice?${qPlan}`}>📑 Descargar índice consolidado</a>
+          <div className="fila" style={{ flex: 'none', justifyContent: 'flex-end' }}>
+            <a className="btn chico" style={{ flex: 'none' }} href={`/gestion/plan/indice?${qPlan}`}>📑 Descargar índice consolidado</a>
+            <a className="btn chico primario" style={{ flex: 'none' }} href={`/gestion/plan/pdf?${qPlan}`} download={`Plan_Anual_Capacitacion_${ciclo}.pdf`}>📘 Plan Anual Completo (PDF)</a>
+            <a className="btn chico primario" style={{ flex: 'none' }} href={`/gestion/plan/word?${qPlan}`} download={`Plan_Anual_Capacitacion_${ciclo}.doc`}>📝 Plan Anual Completo (Word)</a>
+          </div>
         </div>
         {!filas.length ? <p className="tenue">No hay proyectos aprobados.</p> : (
           <div style={{ overflowX: 'auto' }}>
@@ -114,11 +127,11 @@ export default async function Plan({ searchParams }: { searchParams: Promise<{ c
                   <td style={{ overflowWrap: 'anywhere' }}>{f.tieneDoc ? <>📎 {f.descarga}<div className="tenue">Original: {f.docNombre}{f.c.proyecto_version ? ` · v${f.c.proyecto_version}` : ''}</div></> : <span className="tenue">—</span>}</td>
                   <td>{f.tieneDoc ? <span className="etiqueta">✅ Listo para anexar{f.visado ? ' · visado' : ''}</span> : <span className="etiqueta ambar">⚠️ Sin documento</span>}</td>
                   <td>
-                    {f.tieneDoc && <div className="fila" style={{ marginBottom: 4 }}>
-                      {f.pdf && <a className="btn chico" style={{ flex: 'none' }} href={`/gestion/curso/${f.c.id}/proyecto?modo=ver&${qPlan}`} target="_blank" rel="noreferrer">👁️ Ver</a>}
+                    {!!f.tieneDoc && <div className="fila" style={{ marginBottom: 4 }}>
+                      {!!f.pdf && <a className="btn chico" style={{ flex: 'none' }} href={`/gestion/curso/${f.c.id}/proyecto?modo=ver&${qPlan}`} target="_blank" rel="noreferrer">👁️ Ver</a>}
                       <a className="btn chico" style={{ flex: 'none' }} href={`/gestion/curso/${f.c.id}/proyecto?${qPlan}`}>⬇️ Descargar</a>
                     </div>}
-                    {decide && (
+                    {!!decide && (
                       <details>
                         <summary className="tenue" style={{ cursor: 'pointer' }}>{f.tieneDoc ? '📤 Subir versión corregida / visada' : '📤 Subir documento'}</summary>
                         <form method="post" action={`/gestion/curso/${f.c.id}/proyecto`} encType="multipart/form-data" className="fila" style={{ marginTop: 6 }}>

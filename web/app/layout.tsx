@@ -4,7 +4,7 @@ import './globals.css';
 
 export const metadata: Metadata = {
   title: 'Capacitaciones · D.G.I.I. · Policía de Tucumán',
-  description: 'Cartelera, inscripción y Plan Anual de Capacitación de las escuelas de la Policía de Tucumán',
+  description: 'Cursos disponibles, inscripción y Plan Anual de Capacitación de las escuelas de la Policía de Tucumán',
 };
 
 export const viewport: Viewport = { themeColor: '#0b1220', width: 'device-width', initialScale: 1 };

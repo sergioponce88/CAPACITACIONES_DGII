@@ -1,6 +1,7 @@
 /** PDF de la ficha del curso, del acta de notificación y del comprobante de propuesta (pdf-lib: corre en el servidor y también en el navegador). */
 import { PDFDocument, type PDFFont, type PDFPage, rgb, StandardFonts } from 'pdf-lib';
 import { type Curso, INSTITUCION, SISTEMA } from './catalogos';
+import { datosFicha, type PlanFila, resumenPorEscuela } from './fichaDatos';
 import { fecha, fechaHora } from './formato';
 
 const AZUL = rgb(0.043, 0.165, 0.333);
@@ -81,28 +82,68 @@ class Hoja {
   }
 }
 
-export async function pdfFicha(c: Curso) {
-  const h = await Hoja.crear(595.28, 841.89);
-  h.encabezado(c.nombre, `${c.escuela} · Ciclo lectivo ${c.ciclo}`);
-  const ins = c.caracter === 'Voluntario' ? `${fecha(c.inscripcion_desde)} al ${fecha(c.inscripcion_hasta)}` : 'Por designación';
-  h.tabla([80, 167, 80, 168], [
-    ['Carácter', c.caracter, 'Tipo', c.tipo ?? ''],
-    ['Área', c.area ?? '', 'Modalidad', c.modalidad ?? ''],
-    ['Propone', c.propone, 'Organiza', c.organiza ?? ''],
-    ['Destinatarios', c.destinatarios.join(', '), 'Promociones', c.promociones || '—'],
-    ['Cupo', String(c.cupo), 'Carga horaria', `${c.horas} hs reloj${c.internado ? ' · internado' : ''}`],
-    ['Fechas', `${fecha(c.fecha_inicio)} al ${fecha(c.fecha_fin)}`, 'Horario', c.horario ?? ''],
-    ['Lugar', c.lugar || '—', 'Inscripción', ins],
-  ]);
-  for (const [t, v] of [['Objetivos', c.objetivos], ['Contenidos mínimos', c.contenidos], ['Normativa de referencia', c.normativa],
-    ['Evaluación y aprobación', c.evaluacion], ['Requisitos para los cursantes', c.requisitos], ['Certificación', c.certifica]] as const) {
-    if (v) { h.titulo(t); h.parrafo(v); }
-  }
-  if (c.docentes?.length) {
+/** Dibuja la ficha de un curso a partir de la posición actual de la hoja (la usan la ficha individual y el Plan Anual completo) */
+function fichaEn(h: Hoja, c: Curso, num?: string, cursada?: string) {
+  h.encabezado(`${num ? `${num} · ` : ''}${c.nombre}${c.edicion ? ` · ${c.edicion}` : ''}`, `${c.escuela} · Ciclo lectivo ${c.ciclo}${cursada ? ` · ${cursada}` : ''}`);
+  const d = datosFicha(c);
+  h.tabla([80, 167, 80, 168], d.filas);
+  for (const [t, v] of d.secciones) { h.titulo(t); h.parrafo(v); }
+  if (d.docentes.length) {
     h.titulo('Docentes e instructores');
     h.tabla([150, 130, 120, 95], [['Nombre', 'Título / función', 'Organismo', 'Contacto'],
-      ...c.docentes.map((d) => [d.nombre, d.titulo ?? '', d.organismo ?? '', d.contacto ?? ''])], { cabecera: true });
+      ...d.docentes.map((x) => [x.nombre, x.titulo ?? '', x.organismo ?? '', x.contacto ?? ''])], { cabecera: true });
   }
+}
+
+export async function pdfFicha(c: Curso, num?: string, cursada?: string) {
+  const h = await Hoja.crear(595.28, 841.89);
+  fichaEn(h, c, num, cursada);
+  return h.doc.save();
+}
+
+/**
+ * Plan Anual completo (A4): carátula institucional, cuadro resumen por escuela/unidad, índice y todas las propuestas aprobadas
+ * numeradas, cada una en hoja nueva. `logo` es el PNG del escudo (opcional; se lee en el servidor).
+ */
+export async function pdfPlan(ciclo: number, filas: PlanFila[], logo?: Uint8Array) {
+  const h = await Hoja.crear(595.28, 841.89);
+  const r = resumenPorEscuela(filas);
+  const ancho = h.ancho - 2 * h.margen;
+
+  // Carátula
+  if (logo) {
+    try {
+      const img = await h.doc.embedPng(logo);
+      const w = 110, k = w / img.width;
+      h.page.drawImage(img, { x: (h.ancho - w) / 2, y: h.alto - 110 - img.height * k, width: w, height: img.height * k });
+    } catch { /* sin escudo: la carátula sigue siendo válida */ }
+  }
+  h.y = h.alto - 330;
+  h.centrado('POLICÍA DE TUCUMÁN', 14, h.b, AZUL);
+  h.centrado(`D.G.I.I. · ${INSTITUCION}`, 10);
+  h.y -= 50;
+  for (const l of partir(`PLAN ANUAL DE CAPACITACIÓN ${ciclo}`, h.b, 28, ancho)) h.centrado(l, 28, h.b, AZUL);
+  h.y -= 12;
+  h.centrado('D.G.I.I. – POLICÍA DE TUCUMÁN', 14, h.b, GRIS);
+  h.y -= 50;
+  h.centrado(`${filas.length} propuestas aprobadas · ${r.escuelas} escuelas y unidades`, 11);
+  h.centrado(`Emitido el ${fechaHora(new Date().toISOString())}`, 9);
+
+  // Cuadro resumen general + índice
+  h.nueva();
+  h.encabezado('CUADRO RESUMEN GENERAL', `Plan Anual de Capacitación ${ciclo}`);
+  h.tabla([195, 60, 65, 65, 55, 55], [r.cab, ...r.filas], { cabecera: true });
+  if (r.heredadas) {
+    h.y -= 6;
+    h.parrafo(`No incluye ${r.heredadas} carrera(s) de años anteriores que continúan cursándose en ${ciclo}; figuran en el índice y en las fichas.`, 8.5);
+  }
+  h.titulo('Índice de propuestas');
+  h.tabla([30, 105, 220, 100, 40], [['N°', 'Escuela / Unidad', 'Curso', 'Fechas', 'Hs'],
+    ...filas.map((f) => [f.n, f.escuela, `${f.c.nombre}${f.c.edicion ? ` · ${f.c.edicion}` : ''}${f.cursada ? ` (${f.cursada})` : ''}`,
+      `${fecha(f.c.fecha_inicio)} al ${fecha(f.c.fecha_fin)}`, String(f.c.horas ?? '')])], { cabecera: true });
+
+  // Una propuesta por hoja, numeradas
+  for (const f of filas) { h.nueva(); fichaEn(h, f.c, f.n, f.cursada); }
   return h.doc.save();
 }
 

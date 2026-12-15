@@ -157,7 +157,7 @@ export function CarteleraPublica({ items, inicial }: { items: ItemCartelera[]; i
       {!lista.length ? (
         <div className="cz-vacio">
           <b>No encontramos cursos con esa búsqueda</b>
-          {items.length ? 'Probá con otra palabra o mirá todos los cursos publicados.' : 'Todavía no hay cursos publicados en la cartelera.'}
+          {items.length ? 'Probá con otra palabra o mirá todos los cursos publicados.' : 'Todavía no hay cursos publicados en cursos disponibles.'}
           {hayFiltros && <div><button type="button" className="cz-btn primario" style={{ maxWidth: 280, margin: '12px auto 0' }} onClick={limpiarTodo}>Ver todos los cursos</button></div>}
         </div>
       ) : (

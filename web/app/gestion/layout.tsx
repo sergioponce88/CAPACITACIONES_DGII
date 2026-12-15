@@ -21,7 +21,7 @@ export default async function GestionLayout({ children }: { children: React.Reac
     ] : []),
     { href: '/gestion/personal', texto: 'Mi personal', ico: '👮', globo: avales ?? 0 },
     ...(s.esGestion ? [{ href: '/gestion/config', texto: 'Configuración', ico: '⚙️' }] : []),
-    { href: '/', texto: 'Ver cartelera', ico: '📢' },
+    { href: '/', texto: 'Ver cursos disponibles', ico: '📢' },
   ];
   const movil = items.filter((i) => ['/gestion', '/gestion/nueva', '/gestion/propuestas', '/gestion/personal', '/'].includes(i.href)).slice(0, 5);
   const tema = (await cookies()).get('tema')?.value === 'claro' ? 'claro' : 'oscuro';

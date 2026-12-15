@@ -20,7 +20,7 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
           <button className="btn primario" style={{ width: '100%', marginTop: 6 }}>Ingresar</button>
         </form>
         <p className="tenue" style={{ marginTop: 14 }}>
-          Ingreso para escuelas, unidades, dependencias y D.G.I.I. Para inscribirte a un curso no necesitás usuario: <Link href="/" style={{ color: 'var(--acento)' }}>ir a la cartelera</Link>.
+          Ingreso para escuelas, unidades, dependencias y D.G.I.I. Para inscribirte a un curso no necesitás usuario: <Link href="/" style={{ color: 'var(--acento)' }}>ir a los cursos disponibles</Link>.
         </p>
       </div>
     </main>

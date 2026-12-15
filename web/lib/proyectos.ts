@@ -85,6 +85,6 @@ export async function nombreDescarga(c: { id: string; ciclo: number; escuela: st
 }
 
 export const etiquetaDestino = (f: Pick<FilaPlan, 'enCartelera' | 'enCalendario'>) =>
-  f.enCartelera && f.enCalendario ? '📢 Cartelera + 🗓️ Calendario anual'
-    : f.enCartelera ? '📢 Solo cartelera'
+  f.enCartelera && f.enCalendario ? '📢 Cursos disponibles + 🗓️ Calendario anual'
+    : f.enCartelera ? '📢 Solo cursos disponibles'
     : f.enCalendario ? '🗓️ Reservado en calendario anual' : 'Sin destino';

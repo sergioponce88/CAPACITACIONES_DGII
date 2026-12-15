@@ -34,7 +34,7 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<{
         <div className="kpi"><span>Para revisar</span><b>{conteo.ENVIADO + conteo.RECIBIDO}</b></div>
         <div className="kpi"><span>Observados</span><b>{conteo.OBSERVADO}</b></div>
         <div className="kpi"><span>Aprobados sin publicar</span><b>{conteo.APROBADO}</b></div>
-        <div className="kpi"><span>En cartelera</span><b>{conteo.PUBLICADO + conteo.EN_CURSO}</b></div>
+        <div className="kpi"><span>Cursos disponibles</span><b>{conteo.PUBLICADO + conteo.EN_CURSO}</b></div>
       </div>
       <div className="pestanas">
         {Object.entries(ESTADOS_CURSO).filter(([e]) => e !== 'BORRADOR' || !s.esGestion).map(([e, v]) => (

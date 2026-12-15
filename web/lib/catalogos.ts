@@ -40,7 +40,7 @@ export const destinatariosDe = (p?: string | null): string[] => GRUPOS_POR_PUBLI
 export const CARACTER = ['Obligatorio', 'Voluntario'] as const;
 export const CARACTER_AYUDA: Record<string, string> = {
   Obligatorio: 'El personal es designado (por promoción de egreso o por su dependencia). No se autoinscribe.',
-  Voluntario: 'El personal se inscribe solo desde la cartelera con legajo y DNI, con aval de su jefe.',
+  Voluntario: 'El personal se inscribe solo desde Cursos disponibles con legajo y DNI, con aval de su jefe.',
 };
 
 export const TIPOS_CURSO = [
@@ -109,7 +109,7 @@ export const ESTADOS_CURSO: Record<string, { texto: string; clase: string }> = {
   ENVIADO: { texto: 'Enviado a D.G.I.I.', clase: 'azul' },
   OBSERVADO: { texto: 'Observado', clase: 'ambar' },
   APROBADO: { texto: 'Aprobado', clase: 'ok' },
-  PUBLICADO: { texto: 'Publicado en cartelera', clase: 'ok' },
+  PUBLICADO: { texto: 'Publicado en cursos disponibles', clase: 'ok' },
   EN_CURSO: { texto: 'En curso', clase: 'celeste' },
   FINALIZADO: { texto: 'Finalizado', clase: 'gris' },
   RECHAZADO: { texto: 'Rechazado', clase: 'rojo' },

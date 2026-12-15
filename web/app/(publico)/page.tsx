@@ -55,7 +55,7 @@ export default async function Cartelera({ searchParams }: { searchParams: Promis
     <>
       <VitrinaPortada items={vitrina} />
       <section className="cz-heroe">
-        <h1>Cartelera de capacitaciones</h1>
+        <h1>Cursos disponibles</h1>
         <p>Elegí un curso, inscribite con tu legajo y DNI y seguí tu inscripción desde el celular.</p>
         <div className="cz-stats">
           <span><b>{items.length}</b> publicados</span>
