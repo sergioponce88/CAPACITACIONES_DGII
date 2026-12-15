@@ -1,4 +1,5 @@
 import { cookies } from 'next/headers';
+import { MenuMovil } from '@/components/MenuMovil';
 import { Nav } from '@/components/Nav';
 import { Tema } from '@/components/Tema';
 import { ROLES } from '@/lib/catalogos';
@@ -23,20 +24,29 @@ export default async function GestionLayout({ children }: { children: React.Reac
     { href: '/', texto: 'Ver cartelera', ico: '📢' },
   ];
   const movil = items.filter((i) => ['/gestion', '/gestion/nueva', '/gestion/propuestas', '/gestion/personal', '/'].includes(i.href)).slice(0, 5);
+  const tema = (await cookies()).get('tema')?.value === 'claro' ? 'claro' : 'oscuro';
+  const cuenta = (
+    <div className="usuario">
+      <b>{s.grado} {s.apellido}</b>
+      {ROLES[s.rol]} · {s.dependencia?.sigla || s.mia || 'sin dependencia'}
+      <Tema inicial={tema} />
+      <form action={salir} style={{ marginTop: 10 }}><button className="btn chico" style={{ width: '100%' }}>Salir</button></form>
+    </div>
+  );
   return (
     <div className="app">
+      {/* Celular (< 768 px): barra superior compacta con menú desplegable */}
+      <MenuMovil titulo="Capacitaciones D.G.I.I." pendientes={(bandeja ?? 0) + (avales ?? 0)}>
+        <Nav items={items} />
+        {cuenta}
+      </MenuMovil>
       <aside className="lateral">
         <div className="marca">
           <img src="/logo.png" alt="Policía de Tucumán" className="escudo-img" />
           <div><b>Capacitaciones</b><small>D.G.I.I. · Policía de Tucumán</small></div>
         </div>
         <Nav items={items} />
-        <div className="usuario">
-          <b>{s.grado} {s.apellido}</b>
-          {ROLES[s.rol]} · {s.dependencia?.sigla || s.mia || 'sin dependencia'}
-          <Tema inicial={(await cookies()).get('tema')?.value === 'claro' ? 'claro' : 'oscuro'} />
-          <form action={salir} style={{ marginTop: 10 }}><button className="btn chico" style={{ width: '100%' }}>Salir</button></form>
-        </div>
+        {cuenta}
       </aside>
       <main className="contenido">
         {!s.mia && <div className="aviso error">Su usuario no tiene dependencia asignada. Pida al administrador que la cargue.</div>}

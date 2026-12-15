@@ -16,13 +16,19 @@ export default async function Editar({ params }: { params: Promise<{ id: string 
   if (!puede) return <div className="aviso error">Este curso no se puede editar en su estado actual.</div>;
   const deps = await dependencias();
   const { data: otros } = await db().from('cursos').select('id, nombre, escuela, propone, organiza, fecha_inicio, fecha_fin, estado').eq('ciclo', c.ciclo);
+  // Proyecto adjunto: consulta aparte para no depender de las columnas que trae curso()
+  const { data: adj } = await db().from('cursos').select('proyecto_archivo_url, proyecto_archivo_nombre').eq('id', id).maybeSingle();
   const reenvia = !(s.esGestion && !EDITABLES.includes(c.estado));
   return (
     <>
       <div className="cabecera"><div><h1>Editar: {c.nombre}</h1><p>{c.escuela}</p></div></div>
-      {c.estado === 'OBSERVADO' && c.observaciones && <div className="aviso error"><b>Observación de D.G.I.I.:</b> {c.observaciones}</div>}
+      {/* La observación (banner rojo + salto al paso observado) la muestra el propio formulario */}
       <FormCurso
-        inicial={c}
+        inicial={{
+          ...c,
+          proyecto_archivo_url: (adj as any)?.proyecto_archivo_url ?? null,
+          proyecto_archivo_nombre: (adj as any)?.proyecto_archivo_nombre ?? null,
+        }}
         organizadores={deps.filter((d) => d.tipo !== 'dependencia').map((d) => d.nombre)}
         tipos={await tiposCurso(c.tipo)}
         otros={(otros ?? []) as any[]}

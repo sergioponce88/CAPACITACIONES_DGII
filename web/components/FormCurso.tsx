@@ -46,7 +46,54 @@ function leerHorario(h?: string | null) {
 }
 const armarHorario = (d: string, a: string, dias: string[]) => `${d} a ${a}${dias.length ? ` · ${DIAS.filter((x) => dias.includes(x)).join(', ')}` : ''}`;
 
-type Datos = Partial<Curso>;
+/** Campos que la ficha ya trae de la base y que el formulario usa (observación del circuito y proyecto adjunto) */
+type Extra = {
+  estado?: string | null; observaciones?: string | null; historial?: any[] | null;
+  proyecto_archivo_url?: string | null; proyecto_archivo_nombre?: string | null;
+};
+type Datos = Partial<Curso> & Extra;
+
+/** Proyecto / Programa oficial adjunto: PDF o Word, hasta 10 MB */
+const MAX_ADJUNTO = 10 * 1024 * 1024;
+const EXT_ADJUNTO = ['pdf', 'doc', 'docx'];
+const mb = (n: number) => `${(n / 1048576).toFixed(1).replace('.', ',')} MB`;
+
+/** Palabras de la observación → campo y paso del formulario a corregir (se busca sin tildes y en minúsculas) */
+const OBS_CAMPOS: { k: string; paso: number; re: RegExp }[] = [
+  { k: 'nombre', paso: 0, re: /\b(nombre|denominacion|titulo del curso)\b/ },
+  { k: 'tipo', paso: 0, re: /\btipo( de capacitacion)?\b/ },
+  { k: 'caracter', paso: 0, re: /\bcaracter\b|\bobligatori[oa]\b|\bvoluntari[oa]\b/ },
+  { k: 'area', paso: 1, re: /\barea( tematica)?\b/ },
+  { k: 'organiza', paso: 1, re: /\borganiza(dor|cion)?\b|\bdicta\b/ },
+  { k: 'modalidad', paso: 1, re: /\bmodalidad\b|\bpresencial\b|\bvirtual\b|\bsemipresencial\b/ },
+  { k: 'destinatarios', paso: 2, re: /\bdestinatari[oa]s?\b|\bpublico\b|\bdirigido\b|\boficiales\b|\bsuboficiales\b/ },
+  { k: 'cupo', paso: 2, re: /\bcupos?\b|\bvacantes?\b/ },
+  { k: 'promociones', paso: 2, re: /\bpromocion(es)?\b/ },
+  { k: 'fechas', paso: 3, re: /\bfechas?\b|\binicio\b|\bfinalizacion\b|\bcomienzo\b|\bduracion\b|\bcalendario\b/ },
+  { k: 'horas', paso: 3, re: /\bcarga( horaria)?\b|\bhoras?\b|\bhs\b/ },
+  { k: 'regimen', paso: 3, re: /\binternado\b|\bregimen\b/ },
+  { k: 'horario', paso: 4, re: /\bhorarios?\b|\bdias de cursada\b|\bturno\b|\bhora de (inicio|fin)\b/ },
+  { k: 'lugar', paso: 4, re: /\blugar\b|\bsede\b|\baula\b|\bplataforma\b|\bdireccion\b|\bubicacion\b/ },
+  { k: 'inscripcion', paso: 4, re: /\binscripcion\b/ },
+  { k: 'docentes', paso: 5, re: /\bdocentes?\b|\binstructor(es)?\b|\bprofesor(es)?\b|\bdisertantes?\b/ },
+  { k: 'objetivos', paso: 6, re: /\bobjetivos?\b/ },
+  { k: 'contenidos', paso: 6, re: /\bcontenidos?\b|\btemario\b|\bunidades\b|\bprograma\b|\btemas\b/ },
+  { k: 'evaluacion', paso: 6, re: /\bevaluacion\b|\bexamen\b|\baprobacion\b/ },
+  { k: 'requisitos', paso: 7, re: /\brequisitos?\b/ },
+  { k: 'normativa', paso: 7, re: /\bnormativa\b|\bley\b|\bdecreto\b/ },
+  { k: 'certifica', paso: 7, re: /\bcertificacion\b|\bcertificado\b/ },
+  { k: 'difusion', paso: 7, re: /\bcartelera\b|\bdifusion\b/ },
+  { k: 'adjunto', paso: 7, re: /\bproyecto adjunto\b|\barchivo\b|\badjunt[oa]\b|\bpdf\b|\bword\b/ },
+];
+const sinTildes = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+/** Si el curso está OBSERVADO: texto exacto, campos y pasos que menciona (en el orden en que aparecen en el texto) */
+function analizarObs(d: Datos) {
+  const texto = String(d.estado ?? '').toUpperCase() === 'OBSERVADO' ? String(d.observaciones ?? '').trim() : '';
+  const t = sinTildes(texto);
+  const hits = texto ? OBS_CAMPOS.map((o) => ({ k: o.k, paso: o.paso, pos: t.search(o.re) })).filter((o) => o.pos >= 0).sort((a, b) => a.pos - b.pos) : [];
+  return { texto, campos: new Set(hits.map((h) => h.k)), pasos: [...new Set(hits.map((h) => h.paso))] };
+}
 type Props = {
   inicial: Datos;
   organizadores: string[];
@@ -65,10 +112,10 @@ type Props = {
   tipos?: string[];
 };
 
-function Campo({ etiqueta, ayuda, ejemplo, children }: { etiqueta: string; ayuda?: string; ejemplo?: string; children: React.ReactNode }) {
+function Campo({ etiqueta, ayuda, ejemplo, obs, children }: { etiqueta: string; ayuda?: string; ejemplo?: string; obs?: boolean; children: React.ReactNode }) {
   return (
-    <div className="g-campo">
-      <label>{etiqueta}</label>
+    <div className={`g-campo${obs ? ' obs' : ''}`}>
+      <label>{etiqueta}{obs && <span className="g-obs-tag">⚠ Corregir</span>}</label>
       {children}
       {ayuda && <p className="g-ayuda">{ayuda}</p>}
       {ejemplo && <p className="g-ejemplo">Ej.: {ejemplo}</p>}
@@ -154,9 +201,11 @@ async function descargarComprobantePdf(c: Datos, hd: number, dias: number, para:
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
-function FichaOficial({ c, hd, dias, para, quien, codigo, alEditar }: { c: Datos; hd: number; dias: number; para: string; quien: string; codigo?: string; alEditar?: (n: number) => void }) {
+function FichaOficial({ c, hd, dias, para, quien, codigo, alEditar, marcados = [] }: { c: Datos; hd: number; dias: number; para: string; quien: string; codigo?: string; alEditar?: (n: number) => void; marcados?: number[] }) {
   const [generando, setGenerando] = useState(false);
   const [falla, setFalla] = useState('');
+  /** Una sección de la ficha está observada si la observación menciona alguno de sus pasos */
+  const marca = (p: number) => marcados.includes(p) || (p === 0 && marcados.includes(1)) || (p === 3 && marcados.includes(4)) || (p === 6 && marcados.includes(7));
   const descargar = async () => {
     setGenerando(true); setFalla('');
     try { await descargarComprobantePdf(c, hd, dias, para, quien, codigo); } catch { setFalla('No se pudo generar el PDF. Probá de nuevo.'); } finally { setGenerando(false); }
@@ -171,8 +220,8 @@ function FichaOficial({ c, hd, dias, para, quien, codigo, alEditar }: { c: Datos
           {(quien || para) && <p>{quien && <>Presenta: <b>{quien}</b></>}{quien && para && ' · '}{para && <>Destino: <b>{para}</b></>}</p>}
         </header>
         {filasFicha(c, hd, dias).map((s) => s.filas.length > 0 && (
-          <section key={s.sec} className="g-ficha-sec">
-            <div className="g-ficha-tit"><b>{s.sec}</b>{alEditar && <button type="button" className="g-link" onClick={() => alEditar(s.paso)}>✏️ Editar</button>}</div>
+          <section key={s.sec} className={`g-ficha-sec${marca(s.paso) ? ' obs' : ''}`}>
+            <div className="g-ficha-tit"><b>{s.sec}</b>{marca(s.paso) && <span className="g-obs-tag">⚠ Observado</span>}{alEditar && <button type="button" className="g-link" onClick={() => alEditar(marcados.includes(s.paso) ? s.paso : (marcados.find((p) => marca(s.paso) && ((s.paso === 0 && p === 1) || (s.paso === 3 && p === 4) || (s.paso === 6 && p === 7))) ?? s.paso))}>✏️ Editar</button>}</div>
             <dl>{s.filas.map(([k, v]) => <div key={`${s.sec}${k}`}><dt>{k}</dt><dd>{v || '—'}</dd></div>)}</dl>
           </section>
         ))}
@@ -194,8 +243,11 @@ export function FormCurso({
     caracter: 'Voluntario', modalidad: 'Presencial', cupo: 30, horas: 20, internado: false, destinatarios: [],
     docentes: [{ nombre: '', titulo: '', organismo: '', contacto: '' }], evaluacion: EVAL_SUGERIDA, ...inicial,
   }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Observación del circuito (curso OBSERVADO): texto exacto + campos y pasos que menciona
+  const obs = useMemo(() => analizarObs(inicial), []); // eslint-disable-line react-hooks/exhaustive-deps
   const [c, setC] = useState<Datos>(base);
-  const [paso, setPaso] = useState(inicial.id ? N : 0);
+  // Al editar un curso observado se abre directo en el primer paso que la observación menciona; si no, en la ficha final
+  const [paso, setPaso] = useState(() => (inicial.id ? (obs.pasos[0] ?? N) : 0));
   const [errores, setErrores] = useState<string[]>([]);
   const [hecho, setHecho] = useState<{ r: Resultado; c: Datos } | null>(null);
   const [pendiente, empezar] = useTransition();
@@ -208,6 +260,36 @@ export function FormCurso({
   const [borrador, setBorrador] = useState<{ c: Datos; paso: number; orgOtro: boolean; ts: number } | null>(null);
   const [guardado, setGuardado] = useState('');
   const listo = useRef(false);
+
+  // Proyecto / Programa oficial adjunto (se sube a Storage al guardar o enviar)
+  const [archivo, setArchivo] = useState<File | null>(null);
+  const [quitar, setQuitar] = useState(false);
+  const [errArchivo, setErrArchivo] = useState('');
+  const [falloAdjunto, setFalloAdjunto] = useState('');
+  const inputArchivo = useRef<HTMLInputElement>(null);
+  const m = (k: string) => obs.campos.has(k);
+  const autorObs = useMemo(() => {
+    const h = [...(inicial.historial ?? [])].reverse().find((x: any) => /observ/i.test(String(x?.accion ?? '')));
+    return h ? { usuario: String((h as any).usuario ?? ''), fecha: String((h as any).fecha ?? '') } : null;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const elegirArchivo = (f: File | null) => {
+    setErrArchivo('');
+    const limpiar = () => { setArchivo(null); if (inputArchivo.current) inputArchivo.current.value = ''; };
+    if (!f) { limpiar(); return; }
+    const ext = f.name.split('.').pop()?.toLowerCase() ?? '';
+    if (!EXT_ADJUNTO.includes(ext)) { limpiar(); setErrArchivo('Solo se admite PDF o Word (.pdf, .doc, .docx).'); return; }
+    if (f.size === 0) { limpiar(); setErrArchivo('El archivo está vacío.'); return; }
+    if (f.size > MAX_ADJUNTO) { limpiar(); setErrArchivo(`El archivo pesa ${mb(f.size)}: el máximo permitido es 10 MB.`); return; }
+    setArchivo(f); setQuitar(false);
+  };
+
+  // Observación: al llegar a un paso observado, lleva la vista al primer campo marcado en rojo
+  useEffect(() => {
+    if (!obs.texto) return;
+    const t = setTimeout(() => document.querySelector('.guia .g-campo.obs, .guia .g-docente.obs')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 250);
+    return () => clearTimeout(t);
+  }, [paso]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const poner = (k: keyof Curso, v: any) => setC((x) => ({ ...x, [k]: v }));
   const llave = () => `capdgii:curso:${window.location.pathname}:${inicial.id ?? 'nuevo'}`;
@@ -278,17 +360,52 @@ export function FormCurso({
     if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  /** Sube, reemplaza o quita el adjunto del curso ya guardado. Devuelve el motivo si falla (el curso queda guardado igual) */
+  const sincronizarAdjunto = async (id: string): Promise<string> => {
+    const llamar = async (cuerpo: Record<string, unknown>) => {
+      const res = await fetch('/api/proyecto-adjunto', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ curso: id, ...cuerpo }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error ?? 'No se pudo procesar el archivo.');
+      return j;
+    };
+    try {
+      if (archivo) {
+        const firma = await llamar({ accion: 'firmar', nombre: archivo.name, size: archivo.size });
+        const fd = new FormData();
+        fd.append('cacheControl', '3600');
+        fd.append('', archivo);
+        const subida = await fetch(firma.signedUrl, { method: 'PUT', body: fd });
+        if (!subida.ok) throw new Error('Falló la subida del archivo. Revisá la conexión y volvé a adjuntarlo desde «Editar».');
+        await llamar({ accion: 'confirmar', path: firma.path, nombre: archivo.name });
+      } else if (quitar && inicial.proyecto_archivo_url) {
+        await llamar({ accion: 'quitar' });
+      }
+      return '';
+    } catch (e: any) { return e?.message ?? 'Error al subir el archivo.'; }
+  };
+
   const guardar = (enviar: boolean) => empezar(async () => {
-    const r = await accion(c as Curso, enviar);
+    // El adjunto se maneja aparte: no viaja con los datos del curso
+    const limpio: any = { ...c };
+    delete limpio.proyecto_archivo_url; delete limpio.proyecto_archivo_nombre;
+    const r = await accion(limpio as Curso, enviar);
     if (r.ok) {
       borrarBorrador();
+      const idCurso = r.id ?? inicial.id ?? '';
+      const falla = idCurso && (archivo || quitar) ? await sincronizarAdjunto(idCurso) : '';
+      setFalloAdjunto(falla);
       // Si era un tipo nuevo, ya queda en las tarjetas para el próximo curso que cargue en esta misma pantalla
       if (otroTipo && c.tipo) {
         const n = normalizarTipo(c.tipo);
         setListaTipos((l) => (l.some((t) => claveTipo(t) === claveTipo(n)) ? l : [...l, n]));
       }
       setHecho({ r, c });
-      if (alTerminar) window.location.href = alTerminar.replace('{id}', r.id ?? '');
+      if (alTerminar) {
+        const destino = alTerminar.replace('{id}', r.id ?? '');
+        window.location.href = falla
+          ? `${destino}${destino.includes('?') ? '&' : '?'}error=${encodeURIComponent(`La propuesta se guardó, pero el archivo no se pudo adjuntar: ${falla}`)}`
+          : destino;
+      }
     } else setErrores([r.error ?? 'No se pudo guardar.']);
   });
 
@@ -298,6 +415,7 @@ export function FormCurso({
       <div className="guia">
         <div className="g-tarjeta">
           <Alerta nivel="ok"><b>¡Propuesta enviada!</b> Quedó registrada{destinoEnvio ? ` y llegó a ${destinoEnvio}` : ''}. Guardá el comprobante.</Alerta>
+          {falloAdjunto && <Alerta nivel="rojo"><b>La propuesta se guardó, pero el archivo adjunto no se pudo subir:</b> {falloAdjunto}</Alerta>}
           <FichaOficial c={hecho.c} hd={hd} dias={dias} para={destinoEnvio} quien={solicitante} codigo={hecho.r.id ?? ''} />
           <div className="g-nav">
             <span />
@@ -336,6 +454,27 @@ export function FormCurso({
         </div>
       )}
 
+      {obs.texto && (
+        <>
+          <div className="obs-banner" role="alert">
+            <div className="obs-banner-t">⛔ Observación realizada por la Escuela o la D.G.I.I.
+              {autorObs && <small>{autorObs.usuario ? ` · ${autorObs.usuario}` : ''}{autorObs.fecha ? ` · ${dmy(autorObs.fecha)}` : ''}</small>}</div>
+            <p className="obs-banner-texto">{obs.texto}</p>
+            {obs.pasos.length > 0
+              ? <p className="obs-banner-guia">Te llevamos directo a lo observado: <b>{obs.pasos.map((p) => PASOS[p].t).join(', ')}</b>. Los pasos en rojo son los que hay que corregir; podés recorrer el resto cuando quieras.</p>
+              : <p className="obs-banner-guia">Revisá la ficha y corregí lo que indica la observación. Podés ir a cualquier paso con la barra de abajo.</p>}
+          </div>
+          <nav className="g-pasos-nav" aria-label="Ir a un paso del formulario">
+            {PASOS.map((p, i) => (
+              <button type="button" key={p.t} className={`g-paso-chip${paso === i ? ' activo' : ''}${obs.pasos.includes(i) ? ' obs' : ''}`} onClick={() => ir(i)}>
+                {obs.pasos.includes(i) ? '⚠ ' : ''}{i + 1}. {p.t}
+              </button>
+            ))}
+            <button type="button" className={`g-paso-chip${paso >= N ? ' activo' : ''}`} onClick={() => ir(N)}>✔ Ficha final</button>
+          </nav>
+        </>
+      )}
+
       <div className="g-progreso">
         <div className="g-progreso-txt">
           <b>{esFinal ? 'Revisión final' : `Paso ${paso + 1} de ${N}`}</b><span>{info.t}</span>
@@ -343,21 +482,24 @@ export function FormCurso({
         <div className="g-barra"><i style={{ width: `${esFinal ? 100 : ((paso + 1) / (N + 1)) * 100}%` }} /></div>
       </div>
 
-      <div className="g-tarjeta">
+      <div className={`g-tarjeta${obs.pasos.includes(paso) ? ' g-obs-paso' : ''}`}>
         <h2 className="g-titulo">{info.s}</h2>
+        {obs.pasos.includes(paso) && (
+          <Alerta nivel="rojo"><div><b>Este paso tiene una observación.</b> Corregí lo marcado en rojo:<div className="g-obs-cita">“{obs.texto}”</div></div></Alerta>
+        )}
         {errores.length > 0 && <Alerta nivel="rojo">{errores.map((e) => <div key={e}>{e}</div>)}</Alerta>}
 
         {/* 1 · El curso */}
         {paso === 0 && (
           <>
-            <Campo etiqueta="Nombre del curso" ayuda="El nombre completo, como figurará en el certificado." ejemplo="Curso Básico de Tiro Táctico — mínimo 15 hs totales">
+            <Campo obs={m('nombre')} etiqueta="Nombre del curso" ayuda="El nombre completo, como figurará en el certificado." ejemplo="Curso Básico de Tiro Táctico — mínimo 15 hs totales">
               <input value={c.nombre ?? ''} onChange={(e) => poner('nombre', e.target.value)} maxLength={200} autoFocus />
             </Campo>
             {parecidos.map((a) => <Alerta key={a} nivel="ambar">{a}</Alerta>)}
             <Campo etiqueta="Edición (opcional)" ayuda="Solo si el curso ya se dictó antes." ejemplo="III°">
               <input value={c.edicion ?? ''} onChange={(e) => poner('edicion', e.target.value)} maxLength={20} />
             </Campo>
-            <Campo etiqueta="Tipo de capacitación" ayuda="Tocá la opción que mejor lo describe.">
+            <Campo obs={m('tipo')} etiqueta="Tipo de capacitación" ayuda="Tocá la opción que mejor lo describe.">
               <div className="g-opciones">
                 {listaTipos.map((x) => (
                   <button type="button" key={x} className={`g-op chica ${!otroTipo && c.tipo === x ? 'activa' : ''}`}
@@ -386,7 +528,7 @@ export function FormCurso({
                 )}
               </div>
             )}
-            <Campo etiqueta="Carácter">
+            <Campo obs={m('caracter')} etiqueta="Carácter">
               <div className="g-opciones">
                 {CARACTER.map((x) => (
                   <button type="button" key={x} className={`g-op ${c.caracter === x ? 'activa' : ''}`} onClick={() => poner('caracter', x)}>
@@ -406,12 +548,12 @@ export function FormCurso({
         {/* 2 · Organización */}
         {paso === 1 && (
           <>
-            <Campo etiqueta="Área temática" ayuda="El campo de conocimiento al que pertenece el curso.">
+            <Campo obs={m('area')} etiqueta="Área temática" ayuda="El campo de conocimiento al que pertenece el curso.">
               <select value={c.area ?? ''} onChange={(e) => poner('area', e.target.value)}>
                 <option value="">Elegí un área…</option>{AREAS.map((a) => <option key={a}>{a}</option>)}
               </select>
             </Campo>
-            <Campo etiqueta="Organiza / dicta" ayuda="La escuela, unidad u organismo responsable. Si no está en la lista, elegí «Otro».">
+            <Campo obs={m('organiza')} etiqueta="Organiza / dicta" ayuda="La escuela, unidad u organismo responsable. Si no está en la lista, elegí «Otro».">
               <select value={orgOtro ? '__otro' : (c.organiza ?? '')} onChange={(e) => {
                 if (e.target.value === '__otro') { setOrgOtro(true); poner('organiza', ''); } else { setOrgOtro(false); poner('organiza', e.target.value); }
               }}>
@@ -419,7 +561,7 @@ export function FormCurso({
               </select>
               {orgOtro && <input style={{ marginTop: 8 }} value={c.organiza ?? ''} onChange={(e) => poner('organiza', e.target.value)} placeholder="¿Quién lo organiza?" />}
             </Campo>
-            <Campo etiqueta="Modalidad" ayuda="Cómo se cursa.">
+            <Campo obs={m('modalidad')} etiqueta="Modalidad" ayuda="Cómo se cursa.">
               <div className="g-opciones">
                 {MODALIDADES.map((x) => <button type="button" key={x} className={`g-op chica ${c.modalidad === x ? 'activa' : ''}`} onClick={() => poner('modalidad', x)}>{x}</button>)}
               </div>
@@ -430,7 +572,7 @@ export function FormCurso({
         {/* 3 · Destinatarios */}
         {paso === 2 && (
           <>
-            <Campo etiqueta="Público" ayuda="Tocá una opción; después podés afinar los grupos.">
+            <Campo obs={m('destinatarios')} etiqueta="Público" ayuda="Tocá una opción; después podés afinar los grupos.">
               <div className="g-opciones">
                 {PUBLICOS.map((p) => {
                   const ok = publicoPermitido(p.k);
@@ -454,14 +596,14 @@ export function FormCurso({
               )}
               {!!c.destinatarios?.length && <p className="g-ayuda">Elegidos: {c.destinatarios.join(', ')}.</p>}
             </Campo>
-            <Campo etiqueta="Cupo de cursantes" ayuda="Cuántas personas pueden cursar como máximo." ejemplo="30">
+            <Campo obs={m('cupo')} etiqueta="Cupo de cursantes" ayuda="Cuántas personas pueden cursar como máximo." ejemplo="30">
               <div className="g-opciones">
                 {[15, 20, 30, 40, 60].map((n) => <button type="button" key={n} className={`g-op chica ${Number(c.cupo) === n ? 'activa' : ''}`} onClick={() => poner('cupo', n)}>{n}</button>)}
                 <input type="number" min={1} style={{ maxWidth: 110 }} value={c.cupo ?? ''} onChange={(e) => poner('cupo', Number(e.target.value))} aria-label="Cupo" />
               </div>
             </Campo>
             {c.tipo === PROMOCION && (
-              <Campo etiqueta="Promociones de egreso" ayuda="Año o años de egreso a quienes va dirigido (anteriores al ciclo)." ejemplo="2017 o 2014, 2017">
+              <Campo obs={m('promociones')} etiqueta="Promociones de egreso" ayuda="Año o años de egreso a quienes va dirigido (anteriores al ciclo)." ejemplo="2017 o 2014, 2017">
                 <input value={c.promociones ?? ''} onChange={(e) => poner('promociones', e.target.value)} />
               </Campo>
             )}
@@ -472,16 +614,16 @@ export function FormCurso({
         {paso === 3 && (
           <>
             <div className="g-dos">
-              <Campo etiqueta="Inicio" ayuda="Primer día de clase."><input type="date" value={c.fecha_inicio ?? ''} onChange={(e) => poner('fecha_inicio', e.target.value)} /></Campo>
-              <Campo etiqueta="Fin" ayuda="Último día."><input type="date" value={c.fecha_fin ?? ''} min={c.fecha_inicio ?? undefined} onChange={(e) => poner('fecha_fin', e.target.value)} /></Campo>
+              <Campo obs={m('fechas')} etiqueta="Inicio" ayuda="Primer día de clase."><input type="date" value={c.fecha_inicio ?? ''} onChange={(e) => poner('fecha_inicio', e.target.value)} /></Campo>
+              <Campo obs={m('fechas')} etiqueta="Fin" ayuda="Último día."><input type="date" value={c.fecha_fin ?? ''} min={c.fecha_inicio ?? undefined} onChange={(e) => poner('fecha_fin', e.target.value)} /></Campo>
             </div>
-            <Campo etiqueta="Horas reloj en total" ayuda={`Suma de todas las clases. El reglamento fija un mínimo de ${HORAS_MINIMAS} hs.`} ejemplo="20">
+            <Campo obs={m('horas')} etiqueta="Horas reloj en total" ayuda={`Suma de todas las clases. El reglamento fija un mínimo de ${HORAS_MINIMAS} hs.`} ejemplo="20">
               <div className="g-opciones">
                 {[15, 20, 30, 40, 60].map((n) => <button type="button" key={n} className={`g-op chica ${Number(c.horas) === n ? 'activa' : ''}`} onClick={() => poner('horas', n)}>{n} hs</button>)}
                 <input type="number" min={0} step={1} style={{ maxWidth: 110 }} value={c.horas ?? ''} onChange={(e) => poner('horas', Number(e.target.value))} aria-label="Horas reloj" />
               </div>
             </Campo>
-            <Campo etiqueta="Régimen" ayuda="El internado permite jornadas más largas e incluye fines de semana.">
+            <Campo obs={m('regimen')} etiqueta="Régimen" ayuda="El internado permite jornadas más largas e incluye fines de semana.">
               <div className="g-opciones">
                 <button type="button" className={`g-op ${!c.internado ? 'activa' : ''}`} onClick={() => poner('internado', false)}><b>Cursada normal</b><small>Días hábiles · máx. {MAX_HS_DIA_HABIL} hs por día</small></button>
                 <button type="button" className={`g-op ${c.internado ? 'activa' : ''}`} onClick={() => poner('internado', true)}><b>Internado</b><small>Días corridos · máx. {MAX_HS_DIA_INTERNADO} hs por día</small></button>
@@ -501,7 +643,7 @@ export function FormCurso({
         {/* 5 · Horario y lugar */}
         {paso === 4 && (
           <>
-            <Campo etiqueta="Horario de cursada" ayuda="Tocá un horario típico o elegí la hora exacta." ejemplo="de 08:00 a 12:00">
+            <Campo obs={m('horario')} etiqueta="Horario de cursada" ayuda="Tocá un horario típico o elegí la hora exacta." ejemplo="de 08:00 a 12:00">
               <div className="g-opciones">
                 {HORARIOS.map((x) => <button type="button" key={x.t} className={`g-op chica ${h.d === x.d && h.a === x.a ? 'activa' : ''}`} onClick={() => ponerHorario(x.d, x.a, h.dias)}>{x.t} <small>{x.d}–{x.a}</small></button>)}
               </div>
@@ -510,7 +652,7 @@ export function FormCurso({
                 <input type="time" value={h.a} onChange={(e) => ponerHorario(h.d, e.target.value, h.dias)} aria-label="Hora de fin" />
               </div>
             </Campo>
-            <Campo etiqueta="Días de cursada (opcional)" ayuda="Tocá los días en que hay clase.">
+            <Campo obs={m('horario')} etiqueta="Días de cursada (opcional)" ayuda="Tocá los días en que hay clase.">
               <div className="g-opciones">
                 {DIAS.map((d) => {
                   const sel = h.dias.includes(d);
@@ -524,13 +666,13 @@ export function FormCurso({
                 <button type="button" className="g-link" disabled={!h.d || !h.a} onClick={() => ponerHorario(h.d, h.a, [...DIAS])}>Todos los días</button>
               </div>
             </Campo>
-            <Campo etiqueta={['Presencial', 'Semipresencial'].includes(c.modalidad ?? '') ? 'Lugar de realización' : 'Plataforma o enlace (opcional)'}
+            <Campo obs={m('lugar')} etiqueta={['Presencial', 'Semipresencial'].includes(c.modalidad ?? '') ? 'Lugar de realización' : 'Plataforma o enlace (opcional)'}
               ayuda="Dirección o sala donde se cursa." ejemplo="Escuela Superior de Policía, Italia 2605">
               <input value={c.lugar ?? ''} onChange={(e) => poner('lugar', e.target.value)} maxLength={200} />
               {c.escuela && c.lugar !== c.escuela && <button type="button" className="g-link" onClick={() => poner('lugar', c.escuela)}>Usar «{c.escuela}»</button>}
             </Campo>
             {c.caracter === 'Voluntario' && (
-              <Campo etiqueta="Período de inscripción" ayuda="El curso es voluntario: indicá cuándo abre y cierra la inscripción (antes del inicio)." ejemplo="del 01/02 al 28/02">
+              <Campo obs={m('inscripcion')} etiqueta="Período de inscripción" ayuda="El curso es voluntario: indicá cuándo abre y cierra la inscripción (antes del inicio)." ejemplo="del 01/02 al 28/02">
                 <div className="g-dos">
                   <input type="date" value={c.inscripcion_desde ?? ''} onChange={(e) => poner('inscripcion_desde', e.target.value)} aria-label="Inscripción desde" />
                   <input type="date" value={c.inscripcion_hasta ?? ''} max={c.fecha_inicio ?? undefined} onChange={(e) => poner('inscripcion_hasta', e.target.value)} aria-label="Inscripción hasta" />
@@ -547,7 +689,7 @@ export function FormCurso({
             {(c.docentes ?? []).map((d, i) => {
               const cambiar = (k: keyof Docente, v: string) => poner('docentes', c.docentes!.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
               return (
-                <div key={i} className="g-docente">
+                <div key={i} className={`g-docente${m('docentes') ? ' obs' : ''}`}>
                   <div className="g-ficha-tit"><b>Docente {i + 1}</b>
                     {(c.docentes?.length ?? 0) > 1 && <button type="button" className="g-link" onClick={() => poner('docentes', c.docentes!.filter((_, j) => j !== i))}>✕ Quitar</button>}
                   </div>
@@ -567,13 +709,13 @@ export function FormCurso({
         {/* 7 · Contenidos */}
         {paso === 6 && (
           <>
-            <Campo etiqueta="Objetivo" ayuda={`¿Para qué sirve el curso? Mínimo 30 letras (llevás ${(c.objetivos ?? '').trim().length}).`} ejemplo="Que el cursante pueda actuar con seguridad en intervenciones con arma de fuego en vía pública.">
+            <Campo obs={m('objetivos')} etiqueta="Objetivo" ayuda={`¿Para qué sirve el curso? Mínimo 30 letras (llevás ${(c.objetivos ?? '').trim().length}).`} ejemplo="Que el cursante pueda actuar con seguridad en intervenciones con arma de fuego en vía pública.">
               <textarea rows={3} value={c.objetivos ?? ''} onChange={(e) => poner('objetivos', e.target.value)} />
             </Campo>
-            <Campo etiqueta="Contenidos mínimos" ayuda={`Los temas o unidades, uno por renglón. Mínimo 60 letras (llevás ${(c.contenidos ?? '').trim().length}).`} ejemplo="1. Normas de seguridad con el arma · 2. Posiciones de tiro · 3. Práctica en pista">
+            <Campo obs={m('contenidos')} etiqueta="Contenidos mínimos" ayuda={`Los temas o unidades, uno por renglón. Mínimo 60 letras (llevás ${(c.contenidos ?? '').trim().length}).`} ejemplo="1. Normas de seguridad con el arma · 2. Posiciones de tiro · 3. Práctica en pista">
               <textarea rows={6} value={c.contenidos ?? ''} onChange={(e) => poner('contenidos', e.target.value)} />
             </Campo>
-            <Campo etiqueta="Evaluación y aprobación" ayuda="Cómo se evalúa y qué hay que cumplir para aprobar. Ya tiene un texto sugerido: editalo si hace falta.">
+            <Campo obs={m('evaluacion')} etiqueta="Evaluación y aprobación" ayuda="Cómo se evalúa y qué hay que cumplir para aprobar. Ya tiene un texto sugerido: editalo si hace falta.">
               <textarea rows={3} value={c.evaluacion ?? ''} onChange={(e) => poner('evaluacion', e.target.value)} />
             </Campo>
           </>
@@ -583,17 +725,34 @@ export function FormCurso({
         {paso === 7 && (
           <>
             <p className="g-intro">Todo esto es opcional, pero ayuda a que la propuesta se apruebe más rápido. Podés dejarlo vacío y continuar.</p>
-            <Campo etiqueta="Requisitos para los cursantes" ejemplo="Certificado de aptitud física; arma provista, 2 cargadores y 50 cartuchos.">
+            <Campo obs={m('requisitos')} etiqueta="Requisitos para los cursantes" ejemplo="Certificado de aptitud física; arma provista, 2 cargadores y 50 cartuchos.">
               <textarea rows={2} value={c.requisitos ?? ''} onChange={(e) => poner('requisitos', e.target.value)} />
             </Campo>
-            <Campo etiqueta="Normativa de referencia" ayuda="Leyes, decretos o protocolos, con número y año." ejemplo="Ley 24.449 de Tránsito">
+            <Campo obs={m('normativa')} etiqueta="Normativa de referencia" ayuda="Leyes, decretos o protocolos, con número y año." ejemplo="Ley 24.449 de Tránsito">
               <textarea rows={2} value={c.normativa ?? ''} onChange={(e) => poner('normativa', e.target.value)} />
             </Campo>
-            <Campo etiqueta="Certificación que se entrega" ejemplo="Certificado de aprobación con carga horaria">
+            <Campo obs={m('certifica')} etiqueta="Certificación que se entrega" ejemplo="Certificado de aprobación con carga horaria">
               <input value={c.certifica ?? ''} onChange={(e) => poner('certifica', e.target.value)} />
             </Campo>
-            <Campo etiqueta="Texto breve para la cartelera" ayuda="Dos frases para invitar a anotarse (máx. 400 letras).">
+            <Campo obs={m('difusion')} etiqueta="Texto breve para la cartelera" ayuda="Dos frases para invitar a anotarse (máx. 400 letras).">
               <textarea rows={2} maxLength={400} value={c.difusion ?? ''} onChange={(e) => poner('difusion', e.target.value)} />
+            </Campo>
+            <Campo obs={m('adjunto')} etiqueta="Proyecto / Programa oficial (opcional)" ayuda="Adjuntá el documento completo en PDF o Word (.pdf, .doc, .docx · máximo 10 MB). D.G.I.I. lo descarga para anexarlo a la Planificación Anual.">
+              {inicial.proyecto_archivo_url && !quitar && !archivo && (
+                <div className="g-archivo"><span>📎 Adjunto actual: <b>{inicial.proyecto_archivo_nombre || 'documento'}</b></span>
+                  <button type="button" className="g-link" onClick={() => setQuitar(true)}>✕ Quitar</button></div>
+              )}
+              {inicial.proyecto_archivo_url && quitar && !archivo && (
+                <div className="g-archivo"><span>Se quitará el adjunto al guardar.</span>
+                  <button type="button" className="g-link" onClick={() => setQuitar(false)}>Deshacer</button></div>
+              )}
+              {archivo && (
+                <div className="g-archivo"><span>📎 <b>{archivo.name}</b> · {mb(archivo.size)} <small>(se sube al guardar)</small></span>
+                  <button type="button" className="g-link" onClick={() => elegirArchivo(null)}>✕ Quitar</button></div>
+              )}
+              <input ref={inputArchivo} type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                onChange={(e) => elegirArchivo(e.target.files?.[0] ?? null)} aria-label="Adjuntar proyecto o programa oficial" />
+              {errArchivo && <Alerta nivel="rojo">{errArchivo}</Alerta>}
             </Campo>
           </>
         )}
@@ -606,7 +765,11 @@ export function FormCurso({
             )}
             {revision.avisos.map((a) => <Alerta key={a} nivel="ambar">{a}</Alerta>)}
             {!revision.errores.length && !revision.avisos.length && <Alerta nivel="ok">La ficha está completa y sin observaciones.</Alerta>}
-            <FichaOficial c={c} hd={hd} dias={dias} para={destinoEnvio} quien={solicitante} alEditar={ir} />
+            <FichaOficial c={c} hd={hd} dias={dias} para={destinoEnvio} quien={solicitante} alEditar={ir} marcados={obs.pasos} />
+            <div className={`g-adjunto-resumen${m('adjunto') ? ' obs' : ''}`}>
+              📎 Proyecto adjunto: <b>{archivo ? archivo.name : quitar ? 'se quitará al guardar' : inicial.proyecto_archivo_nombre || 'ninguno (opcional)'}</b>
+              <button type="button" className="g-link" onClick={() => ir(7)}>✏️ Cambiar</button>
+            </div>
             <label className="g-check g-confirmo">
               <input type="checkbox" checked={confirmo} onChange={(e) => setConfirmo(e.target.checked)} />
               Revisé los datos de la ficha y son correctos.

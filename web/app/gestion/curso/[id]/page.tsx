@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { BotonProyecto } from '@/components/BotonProyecto';
 import { Copiar } from '@/components/Copiar';
 import { Caracter, EstadoCurso, EstadoInsc } from '@/components/Etiqueta';
 import { Mensajes } from '@/components/Mensajes';
@@ -33,6 +34,10 @@ export default async function CursoGestion({ params, searchParams }: { params: P
   const conInscripcion = ['APROBADO', 'PUBLICADO', 'EN_CURSO', 'FINALIZADO'].includes(c.estado) && gestiona;
   const ver = q.ver ?? 'ficha';
   const oc = (await ocupacion([id]))[id] ?? { ocupados: 0, pendientes: 0, espera: 0 };
+  // Proyecto adjunto: consulta aparte para no depender de las columnas que trae curso()
+  const { data: adj } = await db().from('cursos').select('proyecto_archivo_url, proyecto_archivo_nombre').eq('id', id).maybeSingle();
+  const proyecto = (adj as any)?.proyecto_archivo_url ? { nombre: ((adj as any).proyecto_archivo_nombre as string | null) ?? null } : null;
+  const observado = String(c.estado).trim().toUpperCase() === 'OBSERVADO' && !!c.observaciones;
   const editable = s.esGestion || ([c.propone, c.escuela].includes(s.mia) && EDITABLES.includes(c.estado));
   const pest = [['ficha', 'Ficha'], ...(conInscripcion ? [['inscriptos', `Inscriptos (${oc.ocupados}/${c.cupo})`], ['designar', 'Designar personal'], ['notas', 'Asistencia y notas'], ['notificar', 'Notificar']] : [])];
 
@@ -45,16 +50,24 @@ export default async function CursoGestion({ params, searchParams }: { params: P
           <p><Caracter valor={c.caracter} /> <EstadoCurso estado={c.estado} /> · {c.escuela} · {fecha(c.fecha_inicio)} al {fecha(c.fecha_fin)}</p>
         </div>
         <div className="fila" style={{ flex: 'none' }}>
+          {proyecto && <BotonProyecto id={id} nombre={proyecto.nombre} chico />}
           <a className="btn chico" href={`/gestion/curso/${id}/pdf`} target="_blank" rel="noreferrer">📄 Ficha PDF</a>
           {editable && <Link className="btn chico primario" href={`/gestion/curso/${id}/editar`}>✏️ Editar</Link>}
         </div>
       </div>
       <Mensajes ok={q.ok} error={q.error} />
+      {observado && (
+        <div className="obs-banner" role="alert">
+          <div className="obs-banner-t">⛔ Observación pendiente de corregir</div>
+          <p className="obs-banner-texto">{c.observaciones}</p>
+          {editable && <p className="obs-banner-guia"><Link className="btn chico" href={`/gestion/curso/${id}/editar`}>✏️ Corregir ahora</Link></p>}
+        </div>
+      )}
       {pest.length > 1 && (
         <div className="pestanas">{pest.map(([k, t]) => <Link key={k} href={`?ver=${k}`} className={ver === k ? 'activa' : ''}>{t}</Link>)}</div>
       )}
 
-      {ver === 'ficha' && <Ficha c={c} s={s} />}
+      {ver === 'ficha' && <Ficha c={c} s={s} proyecto={proyecto} />}
       {ver === 'inscriptos' && conInscripcion && <Inscriptos id={id} />}
       {ver === 'designar' && conInscripcion && <Designar c={c} q={q} />}
       {ver === 'notas' && conInscripcion && <Notas id={id} />}
@@ -63,7 +76,7 @@ export default async function CursoGestion({ params, searchParams }: { params: P
   );
 }
 
-async function Ficha({ c, s }: { c: any; s: Awaited<ReturnType<typeof sesion>> }) {
+async function Ficha({ c, s, proyecto }: { c: any; s: Awaited<ReturnType<typeof sesion>>; proyecto: { nombre: string | null } | null }) {
   const { errores, avisos } = fichaCompleta(c);
   const { data: otros } = await db().from('cursos').select('id, nombre, escuela, propone, organiza, fecha_inicio, fecha_fin, estado').eq('ciclo', c.ciclo);
   const todos = [...avisos, ...cruces(c, (otros ?? []) as any[])];
@@ -77,11 +90,18 @@ async function Ficha({ c, s }: { c: any; s: Awaited<ReturnType<typeof sesion>> }
     ['Inscripción', c.caracter === 'Voluntario' ? `${fecha(c.inscripcion_desde)} al ${fecha(c.inscripcion_hasta)}` : 'Por designación'],
   ];
   return (
-    <div className="grilla g2">
+    <div className="grilla g2 ficha-grid">
       <div>
         <div className="panel">
-          <table className="tabla"><tbody>{filas.map(([k, v]) => <tr key={k}><td className="tenue" style={{ width: 130 }}>{k}</td><td>{v}</td></tr>)}</tbody></table>
+          <table className="tabla apilable"><tbody>{filas.map(([k, v]) => <tr key={k}><td className="tenue" style={{ width: 130 }}>{k}</td><td>{v}</td></tr>)}</tbody></table>
         </div>
+        {proyecto && (
+          <div className="panel"><div className="sub-titulo">Proyecto / Programa oficial adjunto</div>
+            <p style={{ margin: '0 0 10px', overflowWrap: 'anywhere' }}>📎 {proyecto.nombre || 'Documento adjunto'}</p>
+            <BotonProyecto id={c.id} nombre={proyecto.nombre} />
+            <p className="tenue" style={{ margin: '8px 0 0' }}>Descargalo para anexarlo a la Planificación Anual.</p>
+          </div>
+        )}
         {[['Objetivo', c.objetivos], ['Contenidos mínimos', c.contenidos], ['Normativa', c.normativa], ['Evaluación', c.evaluacion],
           ['Requisitos', c.requisitos], ['Certificación', c.certifica]].filter(([, v]) => v).map(([t, v]) => (
           <div className="panel" key={t}><div className="sub-titulo">{t}</div><p style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{v}</p></div>
@@ -112,7 +132,7 @@ async function Ficha({ c, s }: { c: any; s: Awaited<ReturnType<typeof sesion>> }
         )}
         {errores.length > 0 && <div className="aviso error"><b>Datos incompletos:</b>{errores.map((e) => <div key={e}>• {e}</div>)}</div>}
         {todos.map((a) => <div key={a} className="aviso" style={{ border: '1px solid var(--ambar)' }}>⚠️ {a}</div>)}
-        {c.observaciones && <div className="aviso" style={{ border: '1px solid var(--ambar)' }}><b>Observación:</b> {c.observaciones}</div>}
+        {c.observaciones && String(c.estado).trim().toUpperCase() !== 'OBSERVADO' && <div className="aviso" style={{ border: '1px solid var(--ambar)' }}><b>Observación:</b> {c.observaciones}</div>}
         <div className="panel">
           <div className="sub-titulo">Historial</div>
           {[...(c.historial ?? [])].reverse().map((h: any, i: number) => (
