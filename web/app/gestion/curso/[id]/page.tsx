@@ -7,10 +7,12 @@ import { Mensajes } from '@/components/Mensajes';
 import { DGII, EDITABLES, ESTADOS_CURSO, ESTADOS_INSC, grupoDe, NOTA_APROBACION, VIAS } from '@/lib/catalogos';
 import { curso, db, ocupacion, puedeGestionar, sesion } from '@/lib/datos';
 import { fecha, fechaHora } from '@/lib/formato';
+import { ESTADOS_EXT } from '@/lib/externos';
 import { emailConfigurado, linkMail, linkWhatsapp, mensajes, PLANTILLAS } from '@/lib/notif';
 import { esPdf, nombreDescarga } from '@/lib/proyectos';
 import { cruces, fichaCompleta } from '@/lib/validar';
 import { cambiarEstado, cambiarEstadoA, cambiarInscripcion, confirmar, designar, guardarDestinoPlan, guardarNotas, registrarNotificaciones } from '../../acciones';
+import { cambiarExterno, confirmarExterno } from './externos';
 
 export const dynamic = 'force-dynamic';
 type Q = { ver?: string; q?: string; modo?: string; dep?: string; tipo?: string; ok?: string; error?: string };
@@ -35,6 +37,10 @@ export default async function CursoGestion({ params, searchParams }: { params: P
   const conInscripcion = ['APROBADO', 'PUBLICADO', 'EN_CURSO', 'FINALIZADO'].includes(c.estado) && gestiona;
   const ver = q.ver ?? 'ficha';
   const oc = (await ocupacion([id]))[id] ?? { ocupados: 0, pendientes: 0, espera: 0 };
+  // Solicitudes de otras fuerzas pendientes de validación (si aún no se corrió el SQL 0010, queda en 0)
+  const { count: nExtPend } = conInscripcion
+    ? await db().from('inscripciones_externas').select('id', { count: 'exact', head: true }).eq('curso_id', id).eq('estado', 'PENDIENTE_VALIDACION')
+    : { count: 0 };
   // Proyecto adjunto: consulta aparte para no depender de las columnas que trae curso()
   const { data: adj } = await db().from('cursos').select('proyecto_archivo_url, proyecto_archivo_nombre').eq('id', id).maybeSingle();
   const proyecto = (adj as any)?.proyecto_archivo_url ? { nombre: ((adj as any).proyecto_archivo_nombre as string | null) ?? null } : null;
@@ -48,7 +54,7 @@ export default async function CursoGestion({ params, searchParams }: { params: P
   // Quien cargó el curso como referente de una Escuela/Unidad (aunque también tenga rol D.G.I.I.)
   const comoReferente = c.propone === s.mia && s.mia !== DGII;
   const tambienDecide = s.esGestion || ['dgii', 'admin'].includes(String((s as any).rol ?? '').toLowerCase());
-  const pest = [['ficha', 'Ficha'], ...(conInscripcion ? [['inscriptos', `Inscriptos (${oc.ocupados}/${c.cupo})`], ['designar', 'Designar personal'], ['notas', 'Asistencia y notas'], ['notificar', 'Notificar']] : [])];
+  const pest = [['ficha', 'Ficha'], ...(conInscripcion ? [['inscriptos', `Inscriptos (${oc.ocupados}/${c.cupo})`], ['externos', `Otras fuerzas${nExtPend ? ` (${nExtPend} pendientes)` : ''}`], ['designar', 'Designar personal'], ['notas', 'Asistencia y notas'], ['notificar', 'Notificar']] : [])];
 
   return (
     <>
@@ -81,6 +87,7 @@ export default async function CursoGestion({ params, searchParams }: { params: P
 
       {ver === 'ficha' && <Ficha c={c} s={s} proyecto={proyecto} extra={extra} descarga={descarga} />}
       {ver === 'inscriptos' && conInscripcion && <Inscriptos id={id} />}
+      {ver === 'externos' && conInscripcion && <Externos c={c} />}
       {ver === 'designar' && conInscripcion && <Designar c={c} q={q} />}
       {ver === 'notas' && conInscripcion && <Notas id={id} />}
       {ver === 'notificar' && conInscripcion && <Notificar c={c} tipo={q.tipo} />}
@@ -264,6 +271,58 @@ async function Inscriptos({ id }: { id: string }) {
             ))}</tbody>
           </table>
         </div>
+      </div>
+    </>
+  );
+}
+
+/** Inscripciones de Servicio Penitenciario y otras fuerzas: la Escuela o D.G.I.I. las valida a mano antes de confirmar cupo */
+async function Externos({ c }: { c: any }) {
+  const { data, error } = await db().from('inscripciones_externas').select('*').eq('curso_id', c.id).order('creado_at');
+  if (error) return <div className="aviso error">No se pudo leer el canal de otras fuerzas. ¿Se corrió el SQL <b>supabase/0010_inscripciones_otras_fuerzas.sql</b>?</div>;
+  const lista = (data ?? []) as any[];
+  const pend = lista.filter((i) => i.estado === 'PENDIENTE_VALIDACION');
+  const resto = lista.filter((i) => i.estado !== 'PENDIENTE_VALIDACION');
+  const etiqueta = (e: string) => { const x = ESTADOS_EXT[e] ?? { texto: e, clase: 'gris' }; return <span className={`etiqueta ${x.clase}`}>{x.texto}</span>; };
+  const quien = (i: any) => <>
+    <b>{i.jerarquia} {i.apellido}, {i.nombre}</b>
+    <span className="tenue"> · {i.fuerza_origen}{i.detalle_fuerza ? ` (${i.detalle_fuerza})` : ''} · DNI {i.dni} · cred. {i.legajo_institucional} · {i.unidad_destino}</span>
+    <div className="tenue">{i.celular} · {i.email}{' '}
+      <a href={linkWhatsapp(i.celular, `Hola ${i.jerarquia} ${i.apellido}, te escribimos por tu solicitud en «${c.nombre}».`)} target="_blank" rel="noreferrer">WhatsApp</a></div>
+  </>;
+  return (
+    <>
+      <div className="panel">
+        <div className="sub-titulo">Pendientes de validación ({pend.length})</div>
+        <p className="tenue">Personal de otras fuerzas: no ocupa cupo hasta que lo confirmes. Verificá su identidad y pertenencia (credencial, unidad) antes de aprobar.</p>
+        {!pend.length && <p className="tenue">No hay solicitudes pendientes.</p>}
+        {pend.map((i) => (
+          <div key={i.id} className="fila" style={{ borderBottom: '1px solid var(--borde)', padding: '8px 0' }}>
+            <div style={{ flex: 3 }}>{etiqueta(i.estado)} {quien(i)}</div>
+            <form action={confirmarExterno} style={{ flex: 'none' }}><input type="hidden" name="curso" value={c.id} /><input type="hidden" name="id" value={i.id} />
+              <button className="btn chico primario">Confirmar</button></form>
+            <form action={cambiarExterno} className="fila" style={{ flex: 2 }}>
+              <input type="hidden" name="curso" value={c.id} /><input type="hidden" name="id" value={i.id} /><input type="hidden" name="estado" value="RECHAZADA" />
+              <input name="motivo" placeholder="Motivo del rechazo" required /><button className="btn chico" style={{ flex: 'none' }}>Rechazar</button>
+            </form>
+          </div>
+        ))}
+      </div>
+      <div className="panel">
+        <div className="sub-titulo">Resueltas ({resto.length})</div>
+        {!resto.length && <p className="tenue">Todavía no hay solicitudes resueltas.</p>}
+        {resto.map((i) => (
+          <div key={i.id} className="fila" style={{ borderBottom: '1px solid var(--borde)', padding: '8px 0' }}>
+            <div style={{ flex: 3 }}>{etiqueta(i.estado)} {quien(i)}{i.motivo && <div className="tenue">{i.motivo}</div>}
+              {i.validado_por && <div className="tenue">por {i.validado_por} · {fechaHora(i.validado_at)}</div>}</div>
+            {i.estado === 'CONFIRMADA' && (
+              <form action={cambiarExterno} className="fila" style={{ flex: 2 }}>
+                <input type="hidden" name="curso" value={c.id} /><input type="hidden" name="id" value={i.id} /><input type="hidden" name="estado" value="BAJA" />
+                <input name="motivo" placeholder="Motivo de la baja" required /><button className="btn chico" style={{ flex: 'none' }}>Dar de baja</button>
+              </form>
+            )}
+          </div>
+        ))}
       </div>
     </>
   );

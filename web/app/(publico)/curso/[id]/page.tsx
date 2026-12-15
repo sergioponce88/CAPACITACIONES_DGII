@@ -7,7 +7,7 @@ import { EN_CARTELERA } from '@/lib/catalogos';
 import { curso, db, ocupacion } from '@/lib/datos';
 import { fecha, hoyISO } from '@/lib/formato';
 import { linkWhatsapp, mensajes } from '@/lib/notif';
-import { opcionesInscripcion } from '@/lib/opcionesInscripcion';
+import { aceptaExternos } from '@/lib/externos';
 import { etiquetaCartelera } from '@/lib/validar';
 import { Inscribir } from './Inscribir';
 
@@ -24,19 +24,16 @@ export default async function DetalleCurso({ params }: { params: Promise<{ id: s
   const abierta = voluntario && e.abierta;
   const docentes = (c.docentes ?? []).filter((d) => d.nombre?.trim());
   const claseLugares = libres === 0 ? 'cero' : libres <= Math.max(3, Math.round(c.cupo * 0.15)) ? 'poco' : 'ok';
-  // Flyer del curso (consulta aparte: no falla si aún no se corrió el SQL de banners) y opciones de los desplegables de inscripción
+  // Flyer del curso (consulta aparte: no falla si aún no se corrió el SQL de banners)
   const { data: bn } = await db().from('cursos').select('banner_url').eq('id', id).maybeSingle();
   const banner = ((bn as any)?.banner_url as string | null) ?? null;
-  const opciones = abierta ? await opcionesInscripcion() : { jerarquias: [], dependencias: [] };
+  const admiteExternos = aceptaExternos(c.destinatarios);
+  // El título ya figura en grande en el encabezado: la bajada de difusión solo se muestra si aporta algo más que repetir el nombre del curso
+  const plano = (v: string) => v.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const bajada = c.difusion && plano(c.difusion).replace(plano(c.nombre), '').trim().length > 12 ? c.difusion : null;
 
   return (
     <>
-      <nav className="cz-migas" aria-label="Accesos">
-        <Link href="/">← Cartelera</Link>
-        <Link href="/mis-cursos">👤 Mis cursos</Link>
-        <Link href="/calendario">📅 Calendario</Link>
-      </nav>
-
       <section className={`cz-ficha-cab ${abierta ? 'abierta' : ''}`}>
         <BannerCurso banner={banner} nombre={c.nombre} escuela={c.organiza || c.escuela} area={c.area} tipo={c.tipo} caracter={c.caracter}
           modalidad={c.modalidad} rango={`${fecha(c.fecha_inicio)} al ${fecha(c.fecha_fin)}`} horario={c.horario} lugar={c.lugar} horas={Number(c.horas)}
@@ -74,7 +71,7 @@ export default async function DetalleCurso({ params }: { params: Promise<{ id: s
 
       <div className="grilla g2" style={{ marginTop: 14, alignItems: 'start' }}>
         <div className="panel cz-seccion">
-          {c.difusion && <p><b>{c.difusion}</b></p>}
+          {bajada && <p><b>{bajada}</b></p>}
           {c.objetivos && <><h2>Objetivo</h2><p>{c.objetivos}</p></>}
           {c.contenidos && <><h2>Contenidos</h2><p style={{ whiteSpace: 'pre-wrap' }}>{c.contenidos}</p></>}
           {c.requisitos && <><h2>Requisitos</h2><p>{c.requisitos}</p></>}
@@ -92,7 +89,7 @@ export default async function DetalleCurso({ params }: { params: Promise<{ id: s
         </div>
         <div>
           <div id="inscripcion" style={{ scrollMarginTop: 14 }}>
-            {abierta ? <Inscribir cursoId={id} jerarquias={opciones.jerarquias} dependencias={opciones.dependencias} />
+            {abierta ? <Inscribir cursoId={id} aceptaExternos={admiteExternos} />
               : <div className="panel"><b>{e.texto}</b><p className="tenue">
                 {c.caracter === 'Obligatorio' ? 'Este curso es obligatorio: el personal lo designa la escuela o su dependencia.' : 'La inscripción no está abierta en este momento.'}</p>
                 <Link href="/mis-cursos" className="cz-btn">👤 Ver mis cursos</Link></div>}

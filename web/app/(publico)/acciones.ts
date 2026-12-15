@@ -2,13 +2,14 @@
 
 import { revalidatePath } from 'next/cache';
 import { usuarioDelLink } from '@/lib/acreditacion';
-import { CAMPOS_CURSO, type Curso, GRUPOS_POR_PUBLICO, type Publico } from '@/lib/catalogos';
+import { CAMPOS_CURSO, type Curso, EN_CARTELERA, GRUPOS_POR_PUBLICO, type Publico } from '@/lib/catalogos';
 import { auditar, db } from '@/lib/datos';
 import { hoyISO, limpiarDoc } from '@/lib/formato';
 import { type LinkCarga, refToken, tokenValido, vaDirectoADGII, vigente } from '@/lib/links';
 import { enviarEmail, linkWhatsapp, mensajes } from '@/lib/notif';
 import { resolverTipo } from '@/lib/tipos';
-import { fichaCompleta, puedeInscribirse } from '@/lib/validar';
+import { aceptaExternos, ESTADOS_EXT, FUERZAS_EXTERNAS } from '@/lib/externos';
+import { etiquetaCartelera, fichaCompleta, puedeInscribirse } from '@/lib/validar';
 
 /** Legajo y DNI deben coincidir con un efectivo en actividad */
 async function efectivo(legajo: string, dni: string) {
@@ -44,136 +45,102 @@ export async function inscribirse(cursoId: string, legajo: string, dni: string) 
 }
 
 // ── Inscripción pública completa: datos de contacto y destino actual ──────────────────────────────────────────────
-export type DatosInscripcion = {
-  legajo: string; dni: string; jerarquia: string; apellido: string; nombre: string; dependencia: string; celular: string; email: string;
-};
+// Policía de Tucumán: el efectivo SOLO aporta legajo, DNI y sus datos de contacto. Los datos oficiales salen del padrón («personal»).
+export type DatosInscripcion = { legajo: string; dni: string; celular: string; email: string };
 export type ConsultaEfectivo =
-  | { estado: 'faltan'; mensaje: string }
-  | { estado: 'nuevo'; mensaje: string }
-  | { estado: 'dni'; mensaje: string }
-  | { estado: 'inactivo'; mensaje: string }
+  | { estado: 'faltan' | 'noPadron' | 'error'; mensaje: string }
+  | { estado: 'ascenso'; mensaje: string }
   | { estado: 'encontrado'; mensaje: string; datos: { jerarquia: string; apellido: string; nombre: string; dependencia: string; celular: string; email: string } };
+
+const MSG_NO_PADRON = 'No figurás en el padrón activo de la Policía de Tucumán. Solicitá tu carga a tu dependencia o a la D.G.I.I.';
 
 const sinTildes = (v: string) => v.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 const texto = (v: unknown, max = 80) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 const emailValido = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
 
-/** Consulta rápida: solo devuelve datos si legajo y DNI coinciden (para autocompletar el formulario) */
+type Validacion = { p: any; ascenso: boolean } | { error: string };
+
+/**
+ * Blindaje del padrón: el efectivo DEBE existir en «personal» en estado activo.
+ *  - DNI + legajo coinciden -> válido.
+ *  - El DNI está activo pero con otro legajo (y el legajo nuevo no es de nadie más) -> ascenso: se admite y se actualizará el legajo.
+ *  - Cualquier otro caso (no figura, inactivo, legajo ajeno) -> bloqueado. Los mensajes no revelan qué dato falló.
+ */
+async function validarPadron(legajoIn: string, dniIn: string): Promise<Validacion> {
+  const lg = limpiarDoc(legajoIn), dn = limpiarDoc(dniIn);
+  if (!lg || !dn) return { error: 'Ingresá tu legajo y tu DNI.' };
+  const { data } = await db().from('personal').select('*').eq('dni', dn).eq('activo', true);
+  const activos = (data ?? []) as any[];
+  if (!activos.length) return { error: MSG_NO_PADRON };
+  const exacto = activos.find((x) => limpiarDoc(x.legajo) === lg);
+  if (exacto) return { p: exacto, ascenso: false };
+  if (activos.length > 1) return { error: 'Tu DNI figura con más de una ficha activa. Consultá a tu dependencia o a la D.G.I.I.' };
+  // Posible ascenso: el legajo nuevo no puede pertenecer a otra persona
+  const { data: ocupado } = await db().from('personal').select('legajo').eq('legajo', lg).maybeSingle();
+  if (ocupado) return { error: 'El legajo ingresado no corresponde a tu DNI. Revisá ambos números; si son correctos, consultá en tu dependencia o en la D.G.I.I.' };
+  return { p: activos[0], ascenso: true };
+}
+
+/** Consulta rápida: valida contra el padrón y devuelve la ficha oficial (solo lectura) para mostrarla bloqueada en el formulario */
 export async function consultarEfectivo(legajo: string, dni: string): Promise<ConsultaEfectivo> {
-  const lg = limpiarDoc(legajo), dn = limpiarDoc(dni);
-  if (!lg || !dn) return { estado: 'faltan', mensaje: 'Ingresá tu legajo y tu DNI.' };
-  let { data } = await db().from('personal').select('*').eq('legajo', lg).maybeSingle();
-  if (!data) {
-    // El legajo cambia con cada ascenso, el DNI no: si el DNI ya está cargado con otro legajo, es el mismo efectivo
-    const { data: porDni } = await db().from('personal').select('*').eq('dni', dn).order('activo', { ascending: false }).limit(1);
-    const previo = porDni?.[0];
-    if (previo) {
-      if (!previo.activo) return { estado: 'inactivo', mensaje: 'Tu DNI figura inactivo. Consultá en tu dependencia.' };
-      return {
-        estado: 'encontrado', mensaje: `Encontramos tus datos por DNI (figuraba el legajo ${previo.legajo}). Al inscribirte actualizamos tu legajo al nuevo número; verificá tu jerarquía y el resto de los datos.`,
-        datos: {
-          jerarquia: previo.jerarquia ?? '', apellido: previo.apellido ?? '', nombre: previo.nombre ?? '',
-          dependencia: previo.dependencia ?? '', celular: previo.celular ?? '', email: previo.email ?? '',
-        },
-      };
-    }
-    return { estado: 'nuevo', mensaje: 'Tu legajo todavía no está en el sistema. Completá tus datos: quedarás registrado al inscribirte.' };
+  const v = await validarPadron(legajo, dni);
+  if ('error' in v) return { estado: !limpiarDoc(legajo) || !limpiarDoc(dni) ? 'faltan' : v.error === MSG_NO_PADRON ? 'noPadron' : 'error', mensaje: v.error };
+  if (v.ascenso) {
+    // Con el legajo viejo no se muestra ningún dato: solo se avisa que se actualizará
+    return { estado: 'ascenso', mensaje: `Tu DNI figura activo en el padrón con otro legajo. Al inscribirte actualizamos tu legajo a ${limpiarDoc(legajo)}; tu jerarquía y destino los mantiene tu dependencia.` };
   }
-  if (limpiarDoc(data.dni) !== dn) return { estado: 'dni', mensaje: 'El legajo existe pero el DNI no coincide. Revisá ambos números; si son correctos, consultá en tu dependencia.' };
-  if (!data.activo) return { estado: 'inactivo', mensaje: 'Tu legajo figura inactivo. Consultá en tu dependencia.' };
+  const d = v.p;
   return {
-    estado: 'encontrado', mensaje: 'Encontramos tus datos. Verificá que estén al día (dependencia, WhatsApp y email) antes de inscribirte.',
-    datos: {
-      jerarquia: data.jerarquia ?? '', apellido: data.apellido ?? '', nombre: data.nombre ?? '',
-      dependencia: data.dependencia ?? '', celular: data.celular ?? '', email: data.email ?? '',
-    },
+    estado: 'encontrado', mensaje: 'Datos validados con el padrón. Revisá tu WhatsApp y tu email antes de inscribirte.',
+    datos: { jerarquia: d.jerarquia ?? '', apellido: d.apellido ?? '', nombre: d.nombre ?? '', dependencia: d.dependencia ?? '', celular: d.celular ?? '', email: d.email ?? '' },
   };
 }
 
 /**
- * Inscripción con datos completos. Valida legajo + DNI, y al confirmar deja al efectivo cargado/actualizado en «personal»:
- *  - si no estaba: se da de alta como autoinscripto (sin verificar) en la dependencia que indicó;
- *  - si estaba: se actualizan dependencia, WhatsApp y email, y se completan los datos de identidad que faltaban.
- * Así el jefe de la dependencia lo ve en su personal y la escuela puede notificarlo por WhatsApp/Email.
+ * Inscripción de la Policía de Tucumán (flujo validado con el padrón). NO da de alta a nadie en «personal».
+ *  - El efectivo debe figurar activo con DNI + legajo (o DNI activo con legajo nuevo por ascenso).
+ *  - Jerarquía, apellido, nombre y dependencia salen del padrón y no se pueden modificar desde acá.
+ *  - Lo único editable es WhatsApp y email (y el legajo, solo en caso de ascenso).
  */
 export async function inscribirseCompleto(cursoId: string, d: DatosInscripcion) {
   const legajo = limpiarDoc(d.legajo), dni = limpiarDoc(d.dni);
-  const jerarquia = texto(d.jerarquia, 60), apellido = texto(d.apellido), nombre = texto(d.nombre);
   const celular = String(d.celular ?? '').replace(/\D/g, ''), email = texto(d.email, 120).toLowerCase();
-  const faltan: string[] = [];
-  if (!legajo) faltan.push('legajo');
-  if (!dni) faltan.push('DNI');
-  if (!jerarquia) faltan.push('jerarquía');
-  if (apellido.length < 2) faltan.push('apellido');
-  if (nombre.length < 2) faltan.push('nombre');
-  if (!texto(d.dependencia)) faltan.push('dependencia');
-  if (faltan.length) return { ok: false, mensaje: `Completá los datos obligatorios: ${faltan.join(', ')}.` };
+  const v = await validarPadron(legajo, dni);
+  if ('error' in v) return { ok: false, mensaje: v.error };
+  const { p: ex, ascenso } = v;
   if (celular.length < 8 || celular.length > 15) return { ok: false, mensaje: 'El WhatsApp debe tener entre 8 y 15 dígitos (con código de área, sin 0 ni 15).' };
   if (!emailValido(email)) return { ok: false, mensaje: 'El email no es válido.' };
-
-  // La dependencia debe ser una del catálogo (así la ve el jefe en su personal), salvo que sea la que ya tenía cargada
-  const { data: deps } = await db().from('dependencias').select('nombre').eq('activa', true);
-  const catalogo = ((deps ?? []) as any[]).map((x) => String(x.nombre));
-  let { data: ex } = await db().from('personal').select('*').eq('legajo', legajo).maybeSingle();
-  // Ascenso: el DNI ya existe con un legajo anterior. Se reutiliza esa misma ficha y se actualiza el legajo (sin duplicar)
-  let legajoPrevio = legajo;
-  if (!ex) {
-    const { data: porDni } = await db().from('personal').select('*').eq('dni', dni).order('activo', { ascending: false }).limit(1);
-    if (porDni?.length) { ex = porDni[0]; legajoPrevio = String(ex.legajo); }
-  }
-  const ascenso = !!ex && legajoPrevio !== legajo;
-  const pedida = sinTildes(String(d.dependencia));
-  const dependencia = catalogo.find((n) => sinTildes(n) === pedida) ?? (ex && sinTildes(String(ex.dependencia ?? '')) === pedida ? String(ex.dependencia) : '');
-  if (!dependencia) return { ok: false, mensaje: 'Elegí tu dependencia de la lista (escribila y seleccioná la opción que aparece).' };
-
-  if (ex) {
-    if (limpiarDoc(ex.dni) !== dni) return { ok: false, mensaje: 'Legajo y DNI no coinciden. Revisá ambos números; si son correctos, consultá en tu dependencia.' };
-    if (!ex.activo) return { ok: false, mensaje: 'Tu legajo figura inactivo. Consultá en tu dependencia.' };
-  }
+  const legajoPrevio = String(ex.legajo);
+  const dependencia = String(ex.dependencia ?? '');
 
   const { data: c } = await db().from('cursos').select('*').eq('id', cursoId).maybeSingle();
   if (!c) return { ok: false, mensaje: 'El curso no existe.' };
-  // Se arma cómo quedaría el efectivo y se controla si puede inscribirse ANTES de escribir nada en la base
-  const p = {
-    ...(ex ?? {}), legajo, dni, activo: true, dependencia, celular, email,
-    jerarquia: ex?.jerarquia || jerarquia, apellido: ex?.apellido || apellido, nombre: ex?.nombre || nombre,
-  } as any;
+  // Se controla si puede inscribirse y si ya está anotado ANTES de escribir nada en la base
+  const p = { ...ex, legajo, celular, email } as any;
   const motivo = puedeInscribirse(c as Curso, p, hoyISO());
   if (motivo) return { ok: false, mensaje: motivo };
+  const { data: ya } = await db().from('inscripciones').select('id').eq('curso_id', cursoId).eq('legajo', legajoPrevio).maybeSingle();
+  if (ya) return { ok: false, mensaje: 'Ya figurás inscripto en este curso.' };
 
-  // Alta o actualización en «personal»
+  // Solo se tocan legajo (ascenso), WhatsApp y email
   const ahora = new Date().toISOString();
-  let alta = false;
   const cambios: Record<string, string> = {};
-  if (!ex) {
-    const fila = { legajo, dni, jerarquia, apellido, nombre, dependencia, celular, email, activo: true, actualizado: ahora };
-    let { error } = await db().from('personal').insert({ ...fila, origen: 'AUTOINSCRIPCION', verificado: false });
-    if (error) ({ error } = await db().from('personal').insert(fila)); // aún sin las columnas de origen/verificación
-    if (error) return { ok: false, mensaje: `No se pudo registrar tus datos: ${error.message}` };
-    alta = true;
-    await auditar(`legajo ${legajo}`, 'personal · alta por autoinscripción', `${apellido}, ${nombre} · ${dependencia}`, { entidad: 'personal', entidad_id: legajo });
-  } else {
-    if (ascenso) cambios.legajo = legajo;
-    if (ascenso && jerarquia && sinTildes(String(ex.jerarquia ?? '')) !== sinTildes(jerarquia)) cambios.jerarquia = jerarquia;
-    if (sinTildes(String(ex.dependencia ?? '')) !== sinTildes(dependencia)) cambios.dependencia = dependencia;
-    if (String(ex.celular ?? '').replace(/\D/g, '') !== celular) cambios.celular = celular;
-    if (String(ex.email ?? '').toLowerCase() !== email) cambios.email = email;
-    if (!ex.jerarquia && !cambios.jerarquia) cambios.jerarquia = jerarquia;
-    if (!ex.apellido) cambios.apellido = apellido;
-    if (!ex.nombre) cambios.nombre = nombre;
-    if (Object.keys(cambios).length) {
-      const { error } = await db().from('personal').update({ ...cambios, actualizado: ahora }).eq('legajo', legajoPrevio);
-      if (error) return { ok: false, mensaje: `No se pudieron actualizar tus datos${ascenso ? ' (cambio de legajo por ascenso)' : ''}: ${error.message}` };
-      await auditar(`legajo ${legajo}`, ascenso ? 'personal · legajo actualizado por ascenso' : 'personal · datos actualizados por autoinscripción',
-        Object.keys(cambios).map((k) => `${k}: ${k === 'dependencia' ? `${ex.dependencia ?? '—'} → ${dependencia}` : k === 'legajo' ? `${legajoPrevio} → ${legajo}` : 'actualizado'}`).join(' · '), { entidad: 'personal', entidad_id: legajo, datos: { dni, legajo_anterior: legajoPrevio, legajo_nuevo: legajo } });
-    }
+  if (ascenso) cambios.legajo = legajo;
+  if (String(ex.celular ?? '').replace(/\D/g, '') !== celular) cambios.celular = celular;
+  if (String(ex.email ?? '').toLowerCase() !== email) cambios.email = email;
+  if (Object.keys(cambios).length) {
+    const { error } = await db().from('personal').update({ ...cambios, actualizado: ahora }).eq('legajo', legajoPrevio).eq('dni', dni);
+    if (error) return { ok: false, mensaje: `No se pudieron actualizar tus datos${ascenso ? ' (cambio de legajo por ascenso)' : ''}: ${error.message}` };
+    await auditar(`legajo ${legajo}`, ascenso ? 'personal · legajo actualizado por ascenso' : 'personal · contacto actualizado por autoinscripción',
+      Object.keys(cambios).map((k) => (k === 'legajo' ? `legajo: ${legajoPrevio} → ${legajo}` : `${k}: actualizado`)).join(' · '),
+      { entidad: 'personal', entidad_id: legajo, datos: { dni, legajo_anterior: legajoPrevio, legajo_nuevo: legajo } });
   }
 
   const { error: eIns } = await db().from('inscripciones').insert({ curso_id: cursoId, legajo, via: 'AUTO', estado: 'SOLICITADA', usuario: `autoinscripción ${legajo}` });
   if (eIns) return { ok: false, mensaje: eIns.message.includes('duplicate') ? 'Ya figurás inscripto en este curso.' : eIns.message };
   await auditar(`legajo ${legajo}`, 'autoinscripción', `${c.nombre}`);
 
-  // Aviso al jefe de la dependencia ACTUAL: link de WhatsApp para que lo mande el propio efectivo, y email si está configurado
+  // Aviso al jefe de la dependencia del padrón: link de WhatsApp para que lo mande el propio efectivo, y email si está configurado
   const { data: dep } = await db().from('dependencias').select('*').eq('nombre', dependencia).maybeSingle();
   const aviso = mensajes.avalJefe(c as Curso, p);
   let wa = '';
@@ -186,23 +153,111 @@ export async function inscribirseCompleto(cursoId: string, d: DatosInscripcion) 
     await db().from('notificaciones').insert({ curso_id: cursoId, legajo, canal: 'Email', destino: dep.email, asunto: 'Pedido de aval', mensaje: aviso, estado: r.ok ? 'enviado' : r.detalle, usuario: 'cartelera' });
   }
   revalidatePath('/');
-  const extra = alta ? ' Te registramos en el sistema: tu jefe de dependencia ya puede verte en su personal.' : ascenso ? ` Actualizamos tu legajo (${legajoPrevio} → ${legajo}) sin perder tu historial.` : Object.keys(cambios).length ? ' Actualizamos tus datos de contacto/destino.' : '';
+  const extra = ascenso ? ` Actualizamos tu legajo (${legajoPrevio} → ${legajo}) sin perder tu historial.` : Object.keys(cambios).length ? ' Actualizamos tus datos de contacto.' : '';
   return { ok: true, mensaje: `Listo, ${p.jerarquia ?? ''} ${p.apellido}. Tu solicitud quedó registrada: falta el aval de tu jefe y la confirmación de la escuela.${extra}`, wa };
 }
 
-/** Consulta solo por DNI (el legajo cambia con los ascensos): reúne las inscripciones de todos los legajos que haya tenido ese DNI */
-export async function misCursos(dni: string, _legajoObsoleto?: string) {
+export type CursoAbierto = { id: string; nombre: string; fecha_inicio: string; fecha_fin: string; escuela: string; lugar: string | null; modalidad: string | null };
+export type RespuestaMisCursos =
+  | { error: string }
+  | { externa?: false; persona: string; dependencia: string; lista: any[]; abiertos: CursoAbierto[] }
+  | { externa: true; persona: string; dependencia: string; lista: any[]; abiertos: CursoAbierto[] };
+
+/**
+ * Mis cursos.
+ *  - canal «policia»: exige estar en el padrón activo con DNI + legajo (ver validarPadron). No modifica nada: si el legajo no coincide
+ *    por un ascenso, hay que actualizarlo al inscribirse o por la dependencia. Devuelve además los cursos abiertos para inscribirse.
+ *  - canal «externo»: consulta por DNI las solicitudes de otras fuerzas (sin mostrar datos personales, solo curso, fuerza y estado).
+ */
+export async function misCursos(dni: string, legajo = '', canal: 'policia' | 'externo' = 'policia'): Promise<RespuestaMisCursos> {
   const dn = limpiarDoc(dni);
   if (!dn) return { error: 'Ingresá tu DNI.' };
-  const { data: filas } = await db().from('personal').select('*').eq('dni', dn).order('activo', { ascending: false });
-  const personas = (filas ?? []) as any[];
-  if (!personas.length) return { error: 'No encontramos ese DNI en el sistema. Revisá el número; si es correcto, consultá en tu dependencia.' };
-  const p = personas[0];
-  const legajos = [...new Set(personas.map((x) => String(x.legajo)))];
+
+  if (canal === 'externo') {
+    const { data, error } = await db().from('inscripciones_externas')
+      .select('id, estado, motivo, fuerza_origen, detalle_fuerza, curso:cursos(id, nombre, fecha_inicio, fecha_fin, horario, lugar, escuela, modalidad)')
+      .eq('dni', dn).order('creado_at', { ascending: false });
+    if (error) return { error: 'No se pudo consultar en este momento. Probá de nuevo más tarde.' };
+    if (!data?.length) return { error: 'No encontramos solicitudes de inscripción de otras fuerzas con ese DNI.' };
+    const f = data[0] as any;
+    return { externa: true, persona: [f.fuerza_origen, f.detalle_fuerza].filter(Boolean).join(' · '), dependencia: '', lista: data as any[], abiertos: [] };
+  }
+
+  const lg = limpiarDoc(legajo);
+  if (!lg) return { error: 'Ingresá tu DNI y tu legajo.' };
+  const v = await validarPadron(lg, dn);
+  if ('error' in v) return { error: v.error };
+  if (v.ascenso) return { error: 'El legajo no coincide con el que figura en el padrón. Si ascendiste, se actualiza al inscribirte en un curso o a través de tu dependencia o la D.G.I.I.' };
+  const p = v.p;
+  const { data: filas } = await db().from('personal').select('legajo').eq('dni', dn);
+  const legajos = [...new Set(((filas ?? []) as any[]).map((x) => String(x.legajo)))];
   const { data } = await db().from('inscripciones')
-    .select('id, legajo, estado, nota, motivo, curso:cursos(id, nombre, fecha_inicio, fecha_fin, horario, lugar, escuela, modalidad)')
+    .select('id, legajo, estado, nota, motivo, curso_id, curso:cursos(id, nombre, fecha_inicio, fecha_fin, horario, lugar, escuela, modalidad)')
     .in('legajo', legajos).order('creado_at', { ascending: false });
-  return { persona: `${p.jerarquia ?? ''} ${p.apellido}, ${p.nombre ?? ''}`.trim(), dependencia: p.dependencia ?? '', lista: (data ?? []) as any[] };
+  const lista = (data ?? []) as any[];
+
+  // Cursos con inscripción abierta a los que este efectivo puede anotarse (y todavía no está anotado)
+  const anotados = new Set(lista.map((i) => String(i.curso_id)));
+  const hoy = hoyISO();
+  const { data: cs } = await db().from('cursos').select('*').in('estado', [...EN_CARTELERA]).eq('caracter', 'Voluntario');
+  const abiertos = ((cs ?? []) as any[])
+    .filter((c) => etiquetaCartelera(c as Curso, hoy).abierta && !anotados.has(String(c.id)) && !puedeInscribirse(c as Curso, p, hoy))
+    .sort((a, b) => String(a.fecha_inicio).localeCompare(String(b.fecha_inicio)))
+    .slice(0, 20)
+    .map((c) => ({ id: String(c.id), nombre: c.nombre, fecha_inicio: c.fecha_inicio, fecha_fin: c.fecha_fin, escuela: c.escuela, lugar: c.lugar ?? null, modalidad: c.modalidad ?? null }));
+  return { persona: `${p.jerarquia ?? ''} ${p.apellido}, ${p.nombre ?? ''}`.trim(), dependencia: p.dependencia ?? '', lista, abiertos };
+}
+
+// ── Canal especial: Servicio Penitenciario de Tucumán y otras fuerzas ──────────────────────────────────────────────────────
+// No se crea ninguna ficha en «personal»: la solicitud queda en «inscripciones_externas» como PENDIENTE_VALIDACION
+// hasta que la Escuela o la D.G.I.I. la apruebe manualmente. No ocupa cupo hasta ser confirmada.
+export type DatosExterno = {
+  fuerza: string; detalle: string; dni: string; credencial: string; jerarquia: string; apellido: string; nombre: string;
+  unidad: string; celular: string; email: string;
+};
+
+export async function inscribirExterno(cursoId: string, d: DatosExterno) {
+  const fuerza = FUERZAS_EXTERNAS.find((f) => sinTildes(f.valor) === sinTildes(String(d.fuerza ?? '')));
+  if (!fuerza) return { ok: false, mensaje: 'Elegí tu fuerza de pertenencia.' };
+  const detalle = texto(d.detalle, 80), dni = limpiarDoc(d.dni), credencial = texto(d.credencial, 40);
+  const jerarquia = texto(d.jerarquia, 60), apellido = texto(d.apellido), nombre = texto(d.nombre), unidad = texto(d.unidad, 120);
+  const celular = String(d.celular ?? '').replace(/\D/g, ''), email = texto(d.email, 120).toLowerCase();
+  const faltan: string[] = [];
+  if (fuerza.pideDetalle && detalle.length < 3) faltan.push(fuerza.valor === 'Fuerza Federal' ? 'qué fuerza federal' : 'de qué provincia');
+  if (dni.length < 6) faltan.push('DNI');
+  if (!credencial) faltan.push('credencial / legajo institucional');
+  if (!jerarquia) faltan.push('jerarquía');
+  if (apellido.length < 2) faltan.push('apellido');
+  if (nombre.length < 2) faltan.push('nombre');
+  if (!unidad) faltan.push('unidad / destino');
+  if (faltan.length) return { ok: false, mensaje: `Completá los datos obligatorios: ${faltan.join(', ')}.` };
+  if (celular.length < 8 || celular.length > 15) return { ok: false, mensaje: 'El WhatsApp debe tener entre 8 y 15 dígitos (con código de área, sin 0 ni 15).' };
+  if (!emailValido(email)) return { ok: false, mensaje: 'El email no es válido.' };
+
+  const { data: c } = await db().from('cursos').select('*').eq('id', cursoId).maybeSingle();
+  if (!c) return { ok: false, mensaje: 'El curso no existe.' };
+  const e = etiquetaCartelera(c as Curso, hoyISO());
+  if (c.caracter !== 'Voluntario' || !EN_CARTELERA.includes(c.estado) || !e.abierta) return { ok: false, mensaje: 'La inscripción a este curso no está abierta.' };
+  if (!aceptaExternos((c as any).destinatarios)) return { ok: false, mensaje: 'Este curso no está habilitado para personal de otras fuerzas.' };
+
+  // Quien figura en el padrón de la Policía de Tucumán debe usar el flujo validado (evita saltear el control declarando otra fuerza)
+  const { data: enPadron } = await db().from('personal').select('legajo').eq('dni', dni).limit(1);
+  if (enPadron?.length) return { ok: false, mensaje: 'Ese DNI figura en el padrón de la Policía de Tucumán: inscribite con la opción «Policía de Tucumán».' };
+
+  const { error } = await db().from('inscripciones_externas').insert({
+    curso_id: cursoId, fuerza_origen: fuerza.valor, detalle_fuerza: detalle || null, dni, legajo_institucional: credencial,
+    jerarquia, apellido, nombre, unidad_destino: unidad, celular, email, estado: 'PENDIENTE_VALIDACION',
+  });
+  if (error) {
+    if (/duplicate|unique/i.test(error.message)) return { ok: false, mensaje: 'Ya hay una solicitud tuya para este curso. Podés ver su estado en «Mis cursos».' };
+    if (/inscripciones_externas/i.test(error.message)) return { ok: false, mensaje: 'El canal de otras fuerzas todavía no está habilitado en el sistema. Avisá a la D.G.I.I.' };
+    return { ok: false, mensaje: `No se pudo registrar la solicitud: ${error.message}` };
+  }
+  await auditar(`externo ${fuerza.valor} DNI ${dni}`, 'inscripción externa · solicitud', `${c.nombre} · ${apellido}, ${nombre} · ${[fuerza.valor, detalle].filter(Boolean).join(' · ')} · ${ESTADOS_EXT.PENDIENTE_VALIDACION.texto}`,
+    { entidad: 'inscripcion_externa', entidad_id: cursoId, datos: { dni, fuerza: fuerza.valor, detalle, curso: c.nombre } });
+  revalidatePath('/');
+  revalidatePath(`/gestion/curso/${cursoId}`);
+  return { ok: true, mensaje: `Recibimos tu solicitud, ${jerarquia} ${apellido}. Quedó en estado «${ESTADOS_EXT.PENDIENTE_VALIDACION.texto}»: la Escuela o la D.G.I.I. la revisa y, si corresponde, te confirma el cupo. Podés consultar el estado en «Mis cursos» con tu DNI.` };
 }
 
 /**

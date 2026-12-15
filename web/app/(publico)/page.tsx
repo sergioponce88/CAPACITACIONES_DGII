@@ -1,4 +1,3 @@
-import Link from 'next/link';
 import { CarteleraPublica, type ItemCartelera } from '@/components/CarteleraPublica';
 import { VitrinaPortada } from '@/components/VitrinaPortada';
 import { AVISO_CIERRE_DIAS, type Curso, EN_CARTELERA } from '@/lib/catalogos';
@@ -58,10 +57,6 @@ export default async function Cartelera({ searchParams }: { searchParams: Promis
       <section className="cz-heroe">
         <h1>Cartelera de capacitaciones</h1>
         <p>Elegí un curso, inscribite con tu legajo y DNI y seguí tu inscripción desde el celular.</p>
-        <div className="cz-accesos">
-          <Link href="/mis-cursos" className="cz-acceso"><span className="ico">👤</span><b>Mis cursos</b><small>Mi estado y mis notas</small></Link>
-          <Link href="/calendario" className="cz-acceso"><span className="ico">📅</span><b>Calendario</b><small>Todo el año</small></Link>
-        </div>
         <div className="cz-stats">
           <span><b>{items.length}</b> publicados</span>
           <span><b>{abiertos}</b> con inscripción abierta</span>
