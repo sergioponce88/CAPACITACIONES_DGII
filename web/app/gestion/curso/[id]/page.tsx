@@ -4,7 +4,7 @@ import { BotonProyecto } from '@/components/BotonProyecto';
 import { Copiar } from '@/components/Copiar';
 import { Caracter, EstadoCurso, EstadoInsc } from '@/components/Etiqueta';
 import { Mensajes } from '@/components/Mensajes';
-import { EDITABLES, ESTADOS_CURSO, ESTADOS_INSC, grupoDe, NOTA_APROBACION, VIAS } from '@/lib/catalogos';
+import { DGII, EDITABLES, ESTADOS_CURSO, ESTADOS_INSC, grupoDe, NOTA_APROBACION, VIAS } from '@/lib/catalogos';
 import { curso, db, ocupacion, puedeGestionar, sesion } from '@/lib/datos';
 import { fecha, fechaHora } from '@/lib/formato';
 import { emailConfigurado, linkMail, linkWhatsapp, mensajes, PLANTILLAS } from '@/lib/notif';
@@ -37,8 +37,12 @@ export default async function CursoGestion({ params, searchParams }: { params: P
   // Proyecto adjunto: consulta aparte para no depender de las columnas que trae curso()
   const { data: adj } = await db().from('cursos').select('proyecto_archivo_url, proyecto_archivo_nombre').eq('id', id).maybeSingle();
   const proyecto = (adj as any)?.proyecto_archivo_url ? { nombre: ((adj as any).proyecto_archivo_nombre as string | null) ?? null } : null;
-  const observado = String(c.estado).trim().toUpperCase() === 'OBSERVADO' && !!c.observaciones;
-  const editable = s.esGestion || ([c.propone, c.escuela].includes(s.mia) && EDITABLES.includes(c.estado));
+  const observado = String(c.estado).trim().toUpperCase() === 'OBSERVADO';
+  const propio = [c.propone, c.escuela].includes(s.mia);
+  const editable = s.esGestion || (propio && (EDITABLES.includes(c.estado) || observado));
+  // Quien cargó el curso como referente de una Escuela/Unidad (aunque también tenga rol D.G.I.I.)
+  const comoReferente = c.propone === s.mia && s.mia !== DGII;
+  const tambienDecide = s.esGestion || ['dgii', 'admin'].includes(String((s as any).rol ?? '').toLowerCase());
   const pest = [['ficha', 'Ficha'], ...(conInscripcion ? [['inscriptos', `Inscriptos (${oc.ocupados}/${c.cupo})`], ['designar', 'Designar personal'], ['notas', 'Asistencia y notas'], ['notificar', 'Notificar']] : [])];
 
   return (
@@ -56,10 +60,13 @@ export default async function CursoGestion({ params, searchParams }: { params: P
         </div>
       </div>
       <Mensajes ok={q.ok} error={q.error} />
+      {comoReferente && tambienDecide && (
+        <div className="aviso" style={{ border: '1px solid var(--acento)' }}>👤 Estás viendo este proyecto como <b>Referente de {c.propone}</b>.</div>
+      )}
       {observado && (
         <div className="obs-banner" role="alert">
           <div className="obs-banner-t">⛔ Observación pendiente de corregir</div>
-          <p className="obs-banner-texto">{c.observaciones}</p>
+          <p className="obs-banner-texto">{c.observaciones || 'Sin detalle de la observación: revisá el historial.'}</p>
           {editable && <p className="obs-banner-guia"><Link className="btn chico" href={`/gestion/curso/${id}/editar`}>✏️ Corregir ahora</Link></p>}
         </div>
       )}
@@ -81,7 +88,10 @@ async function Ficha({ c, s, proyecto }: { c: any; s: Awaited<ReturnType<typeof 
   const { data: otros } = await db().from('cursos').select('id, nombre, escuela, propone, organiza, fecha_inicio, fecha_fin, estado').eq('ciclo', c.ciclo);
   const todos = [...avisos, ...cruces(c, (otros ?? []) as any[])];
   const decide = s.esGestion || ['dgii', 'admin'].includes(String((s as any).rol ?? '').toLowerCase());
-  const acciones = decide ? DGII_ACCIONES[String(c.estado).trim().toUpperCase()] ?? [] : [];
+  const estadoC = String(c.estado).trim().toUpperCase();
+  // Mientras el referente corrige su propio proyecto observado no se le ofrecen botones de decisión
+  const corrigiendo = estadoC === 'OBSERVADO' || (c.propone === s.mia && s.mia !== DGII && ['BORRADOR', 'OBSERVADO'].includes(estadoC));
+  const acciones = decide && !corrigiendo ? DGII_ACCIONES[estadoC] ?? [] : [];
   const escuelaRevisa = c.estado === 'RECIBIDO' && c.escuela === s.mia;
   const filas: [string, any][] = [
     ['Tipo', c.tipo], ['Área', c.area], ['Modalidad', c.modalidad], ['Propone', c.propone], ['Organiza', c.organiza],

@@ -39,13 +39,22 @@ export async function guardarCurso(id: string | null, datos: Curso, enviar: bool
     const actual = await curso(id);
     if (!actual) return { ok: false, error: 'El curso no existe.' };
     const propio = [actual.propone, actual.escuela].includes(s.mia);
-    if (!s.esGestion && !(propio && EDITABLES.includes(actual.estado))) return { ok: false, error: 'No puede modificar este curso en su estado actual.' };
+    // Corrección de una propuesta OBSERVADA por quien la cargó (referente de la Escuela/Unidad, aunque también tenga rol D.G.I.I.):
+    // al guardar se reenvía sí o sí, para que deje de figurar como «observación pendiente».
+    const corrige = String(actual.estado ?? '').trim().toUpperCase() === 'OBSERVADO' && propio;
+    if (!s.esGestion && !(propio && (EDITABLES.includes(actual.estado) || corrige))) return { ok: false, error: 'No puede modificar este curso en su estado actual.' };
+    if (corrige && !enviar) {
+      const { errores } = fichaCompleta(fila as Curso);
+      if (errores.length) return { ok: false, error: errores.join(' ') };
+    }
+    const enviarEf = enviar || corrige;
     // Una Unidad que cargó por el link de una escuela vuelve a elevar a esa escuela (aval previo), no directo a D.G.I.I.
-    const viaEscuela = !!(actual as any).invitacion_token && actual.escuela !== DGII && actual.escuela !== actual.propone && !s.esGestion && s.mia === actual.propone;
-    const estado = s.esGestion && !EDITABLES.includes(actual.estado) ? actual.estado : enviar ? (viaEscuela ? 'RECIBIDO' : 'ENVIADO') : actual.estado === 'RECIBIDO' ? 'RECIBIDO' : 'BORRADOR';
-    const { error } = await db().from('cursos').update({ ...fila, propone: actual.propone, escuela: actual.escuela, estado, actualizado_at: new Date().toISOString() }).eq('id', id);
+    const viaEscuela = !!(actual as any).invitacion_token && actual.escuela !== DGII && actual.escuela !== actual.propone && s.mia === actual.propone;
+    const estado = !corrige && s.esGestion && !EDITABLES.includes(actual.estado) ? actual.estado : enviarEf ? (viaEscuela ? 'RECIBIDO' : 'ENVIADO') : actual.estado === 'RECIBIDO' ? 'RECIBIDO' : 'BORRADOR';
+    const { error } = await db().from('cursos').update({ ...fila, propone: actual.propone, escuela: actual.escuela, estado, ...(corrige ? { observaciones: '' } : {}), actualizado_at: new Date().toISOString() }).eq('id', id);
     if (error) return { ok: false, error: mensajeError(error) };
-    await agregarHistorial(id, quien(s), enviar ? `Enviado (${ESTADOS_CURSO[estado].texto})` : 'Ficha actualizada');
+    await agregarHistorial(id, quien(s), corrige ? `Corrección enviada por ${quien(s)} (${ESTADOS_CURSO[estado].texto})` : enviarEf ? `Enviado (${ESTADOS_CURSO[estado].texto})` : 'Ficha actualizada');
+    revalidatePath(`/gestion/curso/${id}`);
     await auditar(quien(s), 'curso', `${id} ${fila.nombre}`);
     revalidatePath('/gestion');
     return { ok: true, id };

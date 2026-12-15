@@ -12,13 +12,16 @@ export default async function Editar({ params }: { params: Promise<{ id: string 
   const s = await sesion();
   const c = await curso(id);
   if (!c) notFound();
-  const puede = s.esGestion || ([c.propone, c.escuela].includes(s.mia) && EDITABLES.includes(c.estado));
+  const propio = [c.propone, c.escuela].includes(s.mia);
+  // Propuesta observada que corrige quien la cargó: se puede editar y se reenvía a D.G.I.I. (o a la escuela) al guardar
+  const corrige = String(c.estado ?? '').trim().toUpperCase() === 'OBSERVADO' && propio;
+  const puede = s.esGestion || (propio && (EDITABLES.includes(c.estado) || corrige));
   if (!puede) return <div className="aviso error">Este curso no se puede editar en su estado actual.</div>;
   const deps = await dependencias();
   const { data: otros } = await db().from('cursos').select('id, nombre, escuela, propone, organiza, fecha_inicio, fecha_fin, estado').eq('ciclo', c.ciclo);
   // Proyecto adjunto: consulta aparte para no depender de las columnas que trae curso()
   const { data: adj } = await db().from('cursos').select('proyecto_archivo_url, proyecto_archivo_nombre').eq('id', id).maybeSingle();
-  const reenvia = !(s.esGestion && !EDITABLES.includes(c.estado));
+  const reenvia = corrige || !(s.esGestion && !EDITABLES.includes(c.estado));
   return (
     <>
       <div className="cabecera"><div><h1>Editar: {c.nombre}</h1><p>{c.escuela}</p></div></div>
@@ -33,8 +36,8 @@ export default async function Editar({ params }: { params: Promise<{ id: string 
         tipos={await tiposCurso(c.tipo)}
         otros={(otros ?? []) as any[]}
         accion={guardarCurso.bind(null, id)}
-        textoEnvio={reenvia ? 'Enviar a D.G.I.I.' : 'Guardar cambios'}
-        permitirBorrador={reenvia}
+        textoEnvio={corrige ? 'Guardar y reenviar' : reenvia ? 'Enviar a D.G.I.I.' : 'Guardar cambios'}
+        permitirBorrador={reenvia && !corrige}
         alTerminar="/gestion/curso/{id}?ok=Guardado"
       />
     </>
