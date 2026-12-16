@@ -14,6 +14,7 @@ import { fechaHoraAR, limiteAInput, limiteDesdeInput, limiteVencido, fueraDePlaz
 import { ESTADOS_EXT } from '@/lib/externos';
 import { emailConfigurado, linkMail, linkWhatsapp, mensajes, PLANTILLAS } from '@/lib/notif';
 import { esPdf, nombreDescarga } from '@/lib/proyectos';
+import { ARCHIVO_OBLIGATORIO, AUTORIDADES, estaAprobado, MSG_PENDIENTE, oficialHabilitado, resolucionDe } from '@/lib/resolucion';
 import { cruces, fichaCompleta } from '@/lib/validar';
 import { cambiarEstado, cambiarEstadoA, cambiarInscripcion, confirmar, designar, designarPorDnis, designarPorPromocion, guardarDestinoPlan, guardarFechaLimiteNotificacion, guardarNotas, registrarNotificaciones } from '../../acciones';
 import { rechazarAltaProvisoria, verificarIdentidad } from '../../padron';
@@ -80,11 +81,18 @@ export default async function CursoGestion({ params, searchParams }: { params: P
         </div>
         <div className="fila" style={{ flex: 'none' }}>
           {proyecto && <BotonProyecto id={id} nombre={proyecto.nombre} chico />}
-          <a className="btn chico" href={`/gestion/curso/${id}/pdf`} target="_blank" rel="noreferrer">📄 Ficha PDF</a>
+          <a className="btn chico" href={`/gestion/curso/${id}/pdf`} target="_blank" rel="noreferrer"
+            title={oficialHabilitado(c) ? undefined : `${MSG_PENDIENTE}: sale solo como borrador sin valor oficial`}>{oficialHabilitado(c) ? '📄 Ficha oficial PDF' : '📄 Ficha PDF (borrador)'}</a>
           {editable && <Link className="btn chico primario" href={`/gestion/curso/${id}/editar`}>✏️ Editar</Link>}
         </div>
       </div>
       <Mensajes ok={q.ok} error={q.error} />
+      {estaAprobado(c) && !resolucionDe(c) && (
+        <div className="aviso" style={{ border: '1px solid #d97706' }}>
+          🔒 <b>{MSG_PENDIENTE}.</b> La ficha oficial PDF, el acta y la planilla de notificados están bloqueados hasta que D.G.I.I. registre la Resolución de Jefatura / Subjefatura.
+          {tambienDecide && <>{' '}<Link className="btn chico primario" href="?ver=ficha#resolucion">✅ Registrar resolución</Link></>}
+        </div>
+      )}
       {comoReferente && tambienDecide && (
         <div className="aviso" style={{ border: '1px solid var(--acento)' }}>👤 Estás viendo este proyecto como <b>Referente de {c.propone}</b>.</div>
       )}
@@ -217,6 +225,7 @@ async function Ficha({ c, s, proyecto, extra, descarga }: { c: any; s: Awaited<R
             </div>
           </form>
         )}
+        <BloqueResolucion c={c} decide={decide} />
         {errores.length > 0 && <div className="aviso error"><b>Datos incompletos:</b>{errores.map((e) => <div key={e}>• {e}</div>)}</div>}
         {todos.map((a) => <div key={a} className="aviso" style={{ border: '1px solid var(--ambar)' }}>⚠️ {a}</div>)}
         {c.observaciones && String(c.estado).trim().toUpperCase() !== 'OBSERVADO' && <div className="aviso" style={{ border: '1px solid var(--ambar)' }}><b>Observación:</b> {c.observaciones}</div>}
@@ -237,6 +246,83 @@ async function Ficha({ c, s, proyecto, extra, descarga }: { c: any; s: Awaited<R
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/** ✅ Aprobación y resolución: registro de la Resolución de Jefatura / Subjefatura que habilita el papel oficial */
+function BloqueResolucion({ c, decide }: { c: any; decide: boolean }) {
+  const r = resolucionDe(c);
+  const aprobado = estaAprobado(c);
+  const ruta = `/gestion/curso/${c.id}/resolucion`;
+  const hoy = hoyISO();
+  const tipoArchivo = '.pdf,.jpg,.jpeg,.png,.webp';
+  return (
+    <div className="panel" id="resolucion" style={{ borderColor: r ? '#16a34a' : aprobado ? '#d97706' : undefined }}>
+      <div className="sub-titulo">✅ Aprobación y resolución</div>
+      {!aprobado && (
+        <p className="tenue" style={{ margin: 0 }}>Todavía no está aprobado. Cuando D.G.I.I. apruebe el curso se registra acá la Resolución de Jefatura / Subjefatura de Policía; hasta entonces la ficha PDF sale solo como borrador y el acta y la planilla no se pueden imprimir.</p>
+      )}
+      {aprobado && !r && (
+        <>
+          <p style={{ margin: '0 0 8px' }}>🔒 <b>{MSG_PENDIENTE}.</b> <span className="tenue">Primero aprobación y resolución en el sistema, después papel.</span></p>
+          {decide ? (
+            <form method="post" action={ruta} encType="multipart/form-data">
+              <input type="hidden" name="accion" value="registrar" />
+              <div className="campo"><label>Autoridad que aprobó *</label>
+                <select name="autoridad" defaultValue="" required><option value="">Elegí…</option>{AUTORIDADES.map((a) => <option key={a}>{a}</option>)}</select></div>
+              <div className="fila">
+                <div className="campo"><label>N.º de resolución *</label><input name="numero" required maxLength={20} placeholder="Ej.: 245" /></div>
+                <div className="campo" style={{ maxWidth: 120 }}><label>Año</label><input name="anio" type="number" min={2000} max={2100} placeholder="de la fecha" /></div>
+                <div className="campo"><label>Fecha de la resolución *</label><input name="fecha" type="date" max={hoy} required /></div>
+              </div>
+              <div className="campo"><label>Nombre completo (opcional)</label>
+                <input name="nombre" maxLength={200} placeholder="Si queda vacío: «Resolución N.º 245/2026 – Jefatura de Policía»" /></div>
+              <div className="campo"><label>Escaneo firmado (PDF o imagen){ARCHIVO_OBLIGATORIO ? ' *' : ' · opcional'}</label>
+                <input type="file" name="archivo" accept={tipoArchivo} required={ARCHIVO_OBLIGATORIO} />
+                <span className="tenue">PDF, JPG, PNG o WebP, hasta 10 MB.{ARCHIVO_OBLIGATORIO ? '' : ' Se puede adjuntar después.'}</span></div>
+              <button className="btn primario">✅ Registrar aprobación por resolución</button>
+            </form>
+          ) : <p className="tenue" style={{ margin: 0 }}>La resolución la registra D.G.I.I.</p>}
+        </>
+      )}
+      {aprobado && r && (
+        <>
+          <table className="tabla apilable"><tbody>
+            <tr><td className="tenue" style={{ width: 130 }}>Resolución</td><td><b>{r.nombre}</b></td></tr>
+            <tr><td className="tenue">Número / año</td><td>{r.numero}{r.anio ? ` / ${r.anio}` : ''}</td></tr>
+            <tr><td className="tenue">Fecha</td><td>{fecha(r.fecha)}</td></tr>
+            <tr><td className="tenue">Aprobó</td><td>{r.autoridad ?? '—'}</td></tr>
+            <tr><td className="tenue">Registró</td><td>{r.por ?? '—'} · {fechaHora(r.at)}</td></tr>
+            <tr><td className="tenue">Escaneo firmado</td><td>{r.archivo
+              ? <><span style={{ overflowWrap: 'anywhere' }}>📎 {r.archivoNombre ?? 'archivo'}</span>{' '}
+                  <a className="btn chico" href={`${ruta}?modo=ver`} target="_blank" rel="noreferrer">👁️ Ver</a>{' '}
+                  <a className="btn chico" href={`${ruta}?modo=descargar`}>⬇️ Descargar</a></>
+              : <span style={{ color: '#b45309' }}>⚠️ Sin archivo escaneado todavía</span>}</td></tr>
+          </tbody></table>
+          <p style={{ margin: '8px 0 0' }}>🔓 Habilitadas la ficha oficial PDF, el acta y la planilla de notificados, con la resolución impresa.</p>
+          {decide && (
+            <>
+              <form method="post" action={ruta} encType="multipart/form-data" style={{ marginTop: 10 }}>
+                <input type="hidden" name="accion" value="archivo" />
+                <div className="sub-titulo">{r.archivo ? 'Reemplazar el escaneo firmado' : 'Adjuntar el escaneo firmado'}</div>
+                <div className="fila">
+                  <input type="file" name="archivo" accept={tipoArchivo} required />
+                  <button className="btn chico" style={{ flex: 'none' }}>📤 {r.archivo ? 'Reemplazar' : 'Adjuntar'}</button>
+                </div>
+              </form>
+              <details className="accion" style={{ marginTop: 10 }}>
+                <summary>🗑️ Quitar la aprobación por resolución</summary>
+                <form method="post" action={ruta} encType="multipart/form-data">
+                  <input type="hidden" name="accion" value="quitar" />
+                  <textarea name="motivo" required minLength={3} maxLength={300} placeholder="Motivo (queda en el historial y la auditoría). Las descargas oficiales vuelven a bloquearse." />
+                  <button className="btn peligro">Quitar resolución</button>
+                </form>
+              </details>
+            </>
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -288,7 +374,7 @@ function FormLimite({ id, limite, ver }: { id: string; limite: NotifCfg | null; 
 }
 
 /** Notificación obligatoria por promoción: estado de cada efectivo designado en un curso obligatorio */
-function PanelNotificacion({ c, lista, limite }: { c: any; lista: any[]; limite: NotifCfg | null }) {
+function PanelNotificacion({ c, lista, limite, oficial }: { c: any; lista: any[]; limite: NotifCfg | null; oficial: boolean }) {
   const designados = lista.filter((i) => !NO_DESIGNADOS.includes(i.estado) && i.via !== 'AUTO');
   const filas = designados.map((i) => ({ i, e: (i.notificado_at ? 'NOTIFICADO' : limiteVencido(limite?.at) ? 'VENCIDO' : 'PENDIENTE') as 'NOTIFICADO' | 'VENCIDO' | 'PENDIENTE' }));
   const n = { NOTIFICADO: 0, PENDIENTE: 0, VENCIDO: 0 } as Record<string, number>;
@@ -298,9 +384,13 @@ function PanelNotificacion({ c, lista, limite }: { c: any; lista: any[]; limite:
       <div className="fila" style={{ justifyContent: 'space-between' }}>
         <div className="sub-titulo" style={{ flex: 'none' }}>📣 Notificación obligatoria{c.promociones ? ` · Promoción ${c.promociones}` : ''}</div>
         <div className="fila" style={{ flex: 'none' }}>
-          <a className="btn chico" href={`/gestion/curso/${c.id}/notificaciones?f=acta`} target="_blank" rel="noreferrer">📄 Acta de notificaciones</a>
-          <a className="btn chico primario" href={`/gestion/curso/${c.id}/planilla`} target="_blank" rel="noreferrer">📋 Planilla oficial (imprimir / PDF)</a>
-          <a className="btn chico" href={`/gestion/curso/${c.id}/planilla?f=csv`}>⬇️ Planilla oficial (CSV)</a>
+          {oficial ? (
+            <>
+              <a className="btn chico" href={`/gestion/curso/${c.id}/notificaciones?f=acta`} target="_blank" rel="noreferrer">📄 Acta de notificaciones</a>
+              <a className="btn chico primario" href={`/gestion/curso/${c.id}/planilla`} target="_blank" rel="noreferrer">📋 Planilla oficial (imprimir / PDF)</a>
+              <a className="btn chico" href={`/gestion/curso/${c.id}/planilla?f=csv`}>⬇️ Planilla oficial (CSV)</a>
+            </>
+          ) : <span className="etiqueta gris" title="El acta y la planilla se habilitan cuando el curso está aprobado y D.G.I.I. registró su resolución.">🔒 {MSG_PENDIENTE}</span>}
         </div>
       </div>
       <FormLimite id={c.id} limite={limite} ver="inscriptos" />
@@ -366,7 +456,7 @@ async function Inscriptos({ id, c }: { id: string; c: any }) {
         ))}
         {pend.some((i) => i.estado === 'SOLICITADA') && <p className="tenue">«Espera aval del jefe»: la escuela puede confirmarla igual si lo decide.</p>}
       </div>
-      {c.caracter === 'Obligatorio' && <PanelNotificacion c={c} lista={lista} limite={limite} />}
+      {c.caracter === 'Obligatorio' && <PanelNotificacion c={c} lista={lista} limite={limite} oficial={oficialHabilitado(c)} />}
       <div className="panel">
         <div className="fila" style={{ justifyContent: 'space-between' }}>
           <div className="sub-titulo" style={{ flex: 'none' }}>Listado completo ({lista.length})</div>
@@ -576,6 +666,7 @@ async function Notificar({ c, tipo: t }: { c: any; tipo?: string }) {
   const confirmados = (await inscriptosDe(c.id)).filter((i) => ['CONFIRMADA', 'AVALADA'].includes(i.estado));
   const deps = [...new Set(confirmados.map((i) => i.p.dependencia || 'Sin dependencia'))].sort();
   const limiteNotif = c.caracter === 'Obligatorio' ? await limiteNotificacion(c.id) : null;
+  const oficial = oficialHabilitado(c);
   const { data: hist } = await db().from('notificaciones').select('*').eq('curso_id', c.id).order('fecha', { ascending: false }).limit(100);
   return (
     <>
@@ -615,7 +706,9 @@ async function Notificar({ c, tipo: t }: { c: any; tipo?: string }) {
       </div>
       <div className="panel">
         <div className="sub-titulo">Acta de notificación para firma</div>
-        {!confirmados.length ? <p className="tenue">No hay personal confirmado.</p> : (
+        {!confirmados.length ? <p className="tenue">No hay personal confirmado.</p> : !oficial ? (
+          <p className="tenue">🔒 <b>{MSG_PENDIENTE}.</b> El acta se habilita cuando el curso está aprobado y D.G.I.I. registró su resolución (pestaña «Ficha»).</p>
+        ) : (
           <div className="fila">
             <a className="btn chico primario" style={{ flex: 'none' }} href={`/gestion/curso/${c.id}/acta`} target="_blank" rel="noreferrer">📄 Todas en una sola acta</a>
             {deps.map((d) => <a key={d} className="btn chico" style={{ flex: 'none' }} href={`/gestion/curso/${c.id}/acta?dep=${encodeURIComponent(d)}`} target="_blank" rel="noreferrer">{d}</a>)}

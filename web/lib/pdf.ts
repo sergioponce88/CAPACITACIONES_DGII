@@ -1,8 +1,9 @@
 /** PDF de la ficha del curso, del acta de notificación y del comprobante de propuesta (pdf-lib: corre en el servidor y también en el navegador). */
-import { PDFDocument, type PDFFont, type PDFPage, rgb, StandardFonts } from 'pdf-lib';
+import { degrees, PDFDocument, type PDFFont, type PDFPage, rgb, StandardFonts } from 'pdf-lib';
 import { type Curso, INSTITUCION, SISTEMA } from './catalogos';
 import { datosFicha, type PlanFila, resumenPorEscuela } from './fichaDatos';
 import { fecha, fechaHora } from './formato';
+import { lineaResolucion, MSG_PENDIENTE, type Resolucion, resolucionDe } from './resolucion';
 
 const AZUL = rgb(0.043, 0.165, 0.333);
 const GRIS = rgb(0.4, 0.45, 0.53);
@@ -85,6 +86,9 @@ class Hoja {
 /** Dibuja la ficha de un curso a partir de la posición actual de la hoja (la usan la ficha individual y el Plan Anual completo) */
 function fichaEn(h: Hoja, c: Curso, num?: string, cursada?: string) {
   h.encabezado(`${num ? `${num} · ` : ''}${c.nombre}${c.edicion ? ` · ${c.edicion}` : ''}`, `${c.escuela} · Ciclo lectivo ${c.ciclo}${cursada ? ` · ${cursada}` : ''}`);
+  // Aprobación por Resolución de Jefatura / Subjefatura: nombre y número en la carátula de la ficha
+  const res = resolucionDe(c);
+  if (res) { h.centrado(`Aprobado por ${lineaResolucion(res)}`, 9, h.b, AZUL); h.y -= 4; }
   const d = datosFicha(c);
   h.tabla([80, 167, 80, 168], d.filas);
   for (const [t, v] of d.secciones) { h.titulo(t); h.parrafo(v); }
@@ -95,9 +99,22 @@ function fichaEn(h: Hoja, c: Curso, num?: string, cursada?: string) {
   }
 }
 
-export async function pdfFicha(c: Curso, num?: string, cursada?: string) {
+/** Marca cada hoja como borrador sin valor oficial (curso todavía sin aprobación y resolución en el sistema) */
+function marcarBorrador(h: Hoja) {
+  const aviso = limpio(`BORRADOR SIN VALOR OFICIAL · ${MSG_PENDIENTE}`);
+  for (const p of h.doc.getPages()) {
+    const { width, height } = p.getSize();
+    p.drawText('BORRADOR', { x: width * 0.2, y: height * 0.3, size: 100, font: h.b, color: rgb(0.8, 0.15, 0.15), opacity: 0.12, rotate: degrees(45) });
+    const w = h.b.widthOfTextAtSize(aviso, 8.5);
+    p.drawText(aviso, { x: Math.max(10, (width - w) / 2), y: height - 26, size: 8.5, font: h.b, color: rgb(0.75, 0.15, 0.15) });
+  }
+}
+
+/** Con `borrador` la ficha sale como vista previa sin valor oficial; sin él, es la ficha oficial definitiva */
+export async function pdfFicha(c: Curso, num?: string, cursada?: string, opts: { borrador?: boolean } = {}) {
   const h = await Hoja.crear(595.28, 841.89);
   fichaEn(h, c, num, cursada);
+  if (opts.borrador) marcarBorrador(h);
   return h.doc.save();
 }
 
@@ -178,13 +195,14 @@ export async function pdfComprobante(d: ComprobanteDatos) {
   return h.doc.save();
 }
 
-export async function pdfActa(c: Curso, personas: any[], dependencia = '') {
+export async function pdfActa(c: Curso, personas: any[], dependencia = '', resolucion: Resolucion | null = null) {
   const h = await Hoja.crear(841.89, 595.28);
   h.margen = 40;
   h.y = h.alto - 40;
   h.encabezado('ACTA DE NOTIFICACIÓN', dependencia);
+  if (resolucion) { h.centrado(`Curso aprobado por ${lineaResolucion(resolucion)}`, 9, h.b, AZUL); h.y -= 4; }
   h.parrafo(`En San Miguel de Tucumán, a los ____ días del mes de __________ de ${new Date().getFullYear()}, se notifica al personal que se detalla ` +
-    `del curso "${c.nombre}" (${c.caracter}), organizado por ${c.escuela}, a desarrollarse del ${fecha(c.fecha_inicio)} al ${fecha(c.fecha_fin)}, ` +
+    `del curso "${c.nombre}" (${c.caracter}), organizado por ${c.escuela}${resolucion ? `, aprobado por ${lineaResolucion(resolucion)}` : ''}, a desarrollarse del ${fecha(c.fecha_inicio)} al ${fecha(c.fecha_fin)}, ` +
     `en el horario de ${c.horario ?? ''}, en ${c.lugar || c.modalidad || ''}. La asistencia es obligatoria. Deberá presentarse 15 minutos antes, ` +
     'correctamente uniformado/a. Superar dos (2) inasistencias injustificadas es causal de inhabilitación. Firman de conformidad:', 10);
   h.y -= 8;

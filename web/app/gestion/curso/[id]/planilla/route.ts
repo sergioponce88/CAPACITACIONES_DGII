@@ -7,6 +7,7 @@
 import { curso, db, puedeGestionar, sesion } from '@/lib/datos';
 import { NO_DESIGNADOS } from '@/lib/notificacion';
 import { COLUMNAS_PLANILLA, fechaHoraAR, fueraDePlazo, LEYENDA_LEGAL, limiteDesdeInput, limiteVencido } from '@/lib/notificacion-oficial';
+import { lineaResolucion, oficialHabilitado, paginaBloqueada, resolucionDe } from '@/lib/resolucion';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,6 +22,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const c: any = await curso(id);
   if (!c) return new Response('El curso no existe.', { status: 404 });
   if (!puedeGestionar(s, c)) return new Response('No tiene acceso a esta planilla.', { status: 403 });
+  // Primero aprobación y resolución en el sistema, después papel (aplica a la hoja imprimible y al CSV oficial)
+  if (!oficialHabilitado(c)) return paginaBloqueada('La planilla de notificados', `/gestion/curso/${id}`);
+  const res = resolucionDe(c);
 
   // Fecha y hora límite (SQL 0013; si no existe todavía, la fecha del 0012 hasta las 23:59)
   let limiteAt: string | null = null;
@@ -86,6 +90,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 <div class="datos">
   <div><b>Curso:</b> ${esc(c.nombre)}${c.edicion ? ` · ${esc(c.edicion)}` : ''}</div>
   <div><b>Escuela:</b> ${esc(c.organiza || c.escuela)}</div>
+  ${res ? `<div><b>Aprobado por:</b> ${esc(lineaResolucion(res))}</div>` : ''}
   <div><b>Modalidad:</b> ${esc(c.modalidad)}</div>
   <div><b>Fechas:</b> ${esc(dmy(c.fecha_inicio))} al ${esc(dmy(c.fecha_fin))}</div>
   <div><b>Horario:</b> ${esc(c.horario)}</div>

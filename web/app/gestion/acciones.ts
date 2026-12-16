@@ -10,6 +10,7 @@ import { gruposDe } from '@/lib/catalogos';
 import { type LinkCarga, mensajeLinkCarga, refToken, tokenValido } from '@/lib/links';
 import { enviarEmail, mensajes } from '@/lib/notif';
 import { resolverTipo } from '@/lib/tipos';
+import { LIMPIAR_RESOLUCION, lineaResolucion, resolucionDe } from '@/lib/resolucion';
 import { diaAR, fechaHoraAR, limiteDesdeInput, parsearDnis } from '@/lib/notificacion-oficial';
 import { fichaCompleta } from '@/lib/validar';
 
@@ -141,6 +142,15 @@ export async function cambiarEstado(form: FormData) {
   // El comentario queda en el historial (visible para la escuela/referente) y en «observaciones» para que lo corrija y reenvíe
   await agregarHistorial(id, quien(s), `Estado → ${ESTADOS_CURSO[final].texto}${detalleDestino}`, comentario);
   await auditar(quien(s), 'estado', `${id} → ${final}${detalleDestino} ${comentario}`);
+  // Un curso aprobado que vuelve a observación pierde su resolución: se corrige la ficha y se vuelve a aprobar y registrar (queda asentado)
+  const resPrevia = nuevo === 'OBSERVADO' ? resolucionDe(c) : null;
+  if (resPrevia) {
+    const { error: eRes } = await db().from('cursos').update({ ...LIMPIAR_RESOLUCION, actualizado_at: new Date().toISOString() }).eq('id', id);
+    if (!eRes) {
+      await agregarHistorial(id, quien(s), `Resolución dejada sin efecto por observación: ${lineaResolucion(resPrevia)}`, 'Se vuelve a habilitar el papel cuando se apruebe de nuevo y se registre la resolución.');
+      await auditar(quien(s), 'resolución · baja por observación', `${id} ${c!.nombre} · ${resPrevia.nombre}`, { entidad: 'curso', entidad_id: id, datos: { nombre: resPrevia.nombre, numero: resPrevia.numero, anio: resPrevia.anio, archivo: resPrevia.archivo, motivo: comentario } });
+    }
+  }
   revalidatePath('/gestion'); revalidatePath('/gestion/plan'); revalidatePath('/calendario'); revalidatePath('/');
   volver(ruta, `Curso: ${ESTADOS_CURSO[final].texto}${detalleDestino}.${aviso}`);
 }

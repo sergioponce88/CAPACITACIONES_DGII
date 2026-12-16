@@ -10,11 +10,12 @@ import { fecha, fechaHora, hoyISO, sumarDias, urlBase } from '@/lib/formato';
 import { estadoLink, type LinkCarga, mensajeLinkCarga, referente, TIPOS_DESTINO, urlLink } from '@/lib/links';
 import { linkMail, linkWhatsapp } from '@/lib/notif';
 import { quienCargo, repetidosDe } from '@/lib/revision';
+import { estaAprobado, lineaResolucion, MSG_PENDIENTE, resolucionDe } from '@/lib/resolucion';
 import { fichaCompleta } from '@/lib/validar';
 import { borrarCurso, cambiarEstado, cerrarLinkCarga, crearLinkCarga, reabrirLinkCarga, registrarEnvioLink } from '../acciones';
 
 export const dynamic = 'force-dynamic';
-type Q = { ver?: string; nuevo?: string; ok?: string; error?: string; ciclo?: string; estado?: string; est?: string; org?: string; rep?: string; multi?: string; q?: string };
+type Q = { ver?: string; nuevo?: string; ok?: string; error?: string; ciclo?: string; estado?: string; est?: string; org?: string; rep?: string; multi?: string; q?: string; res?: string };
 
 export default async function Propuestas({ searchParams }: { searchParams: Promise<Q> }) {
   const s = await sesion();
@@ -27,6 +28,8 @@ export default async function Propuestas({ searchParams }: { searchParams: Promi
   const mias = todos.filter((c) => c.propone === s.mia || (s.esGestion && c.propone === s.mia));
   const cicloBj = Number(q.ciclo) || cicloActual();
   const pendientesBj = todos.filter((c) => c.ciclo === cicloBj && (s.esGestion ? c.estado === 'ENVIADO' : c.estado === 'RECIBIDO' && c.escuela === s.mia)).length;
+  // Aprobados del ciclo que todavía no tienen su Resolución registrada: el papel oficial sigue bloqueado
+  const pendResol = todos.filter((c) => c.ciclo === cicloBj && estaAprobado(c) && !resolucionDe(c)).length;
   // D.G.I.I. emite a Escuelas e Institutos; solo las escuelas emisoras emiten a Unidades Especiales
   const emisora = s.rol === 'escuela' ? emisoraPorSigla(s.dependencia?.sigla) : null;
   const generaLinks = s.esGestion || !!emisora;
@@ -42,6 +45,7 @@ export default async function Propuestas({ searchParams }: { searchParams: Promi
       <div className="pestanas">
         <Link href="?ver=mias" className={ver === 'mias' ? 'activa' : ''}>Mis propuestas ({mias.length})</Link>
         {revisa && <Link href="?ver=recibidos" className={ver === 'recibidos' ? 'activa' : ''}>📥 Bandeja de revisión {cicloBj}{pendientesBj ? ` (${pendientesBj})` : ''}</Link>}
+        {s.esGestion && <Link href="?ver=resolucion" className={ver === 'resolucion' ? 'activa' : ''}>📄 Aprobados · pendientes de resolución / papel{pendResol ? ` (${pendResol})` : ''}</Link>}
         {generaLinks && <Link href="?ver=links" className={ver === 'links' ? 'activa' : ''}>🔗 Links de carga {cicloActual()}</Link>}
       </div>
 
@@ -62,6 +66,8 @@ export default async function Propuestas({ searchParams }: { searchParams: Promi
       )}
 
       {ver === 'recibidos' && revisa && <Bandeja s={s} q={q} todos={todos} />}
+
+      {ver === 'resolucion' && s.esGestion && <PendientesResolucion todos={todos} q={q} />}
 
       {ver === 'links' && generaLinks && <Links s={s} q={q} emisora={emisora} />}
     </>
@@ -268,6 +274,64 @@ async function Bandeja({ s, q, todos }: { s: Sesion; q: Q; todos: FilaCurso[] })
               );
             })}
           </section>
+        );
+      })}
+    </>
+  );
+}
+
+/**
+ * Filtro rápido «Aprobados, pendientes de resolución / papel»: cursos aprobados del ciclo aún sin su Resolución de Jefatura / Subjefatura
+ * registrada (el papel oficial está bloqueado), más los que ya la tienen pero sin escaneo firmado.
+ */
+function PendientesResolucion({ todos, q }: { todos: FilaCurso[]; q: Q }) {
+  const ciclo = Number(q.ciclo) || cicloActual();
+  const aprobados = todos.filter((c) => c.ciclo === ciclo && estaAprobado(c))
+    .sort((a, b) => String(a.fecha_inicio ?? '9999').localeCompare(String(b.fecha_inicio ?? '9999')) || String(a.nombre).localeCompare(String(b.nombre), 'es'));
+  const sinRes = aprobados.filter((c) => !resolucionDe(c));
+  const conRes = aprobados.filter((c) => !!resolucionDe(c));
+  const sinArchivo = conRes.filter((c) => !resolucionDe(c)!.archivo);
+  const filtro = ['pend', 'arch', 'ok', 'todos'].includes(q.res ?? '') ? q.res! : 'pend';
+  const lista = filtro === 'pend' ? sinRes : filtro === 'arch' ? sinArchivo : filtro === 'ok' ? conRes : aprobados;
+  const href = (extra: Record<string, string | number>) =>
+    `?${new URLSearchParams({ ver: 'resolucion', ciclo: String(ciclo), res: filtro, ...Object.fromEntries(Object.entries(extra).map(([k, v]) => [k, String(v)])) })}`;
+  const chips: [string, string, number][] = [
+    ['pend', '🔒 Pendientes de resolución / papel', sinRes.length],
+    ['arch', '⚠️ Con resolución, sin escaneo firmado', sinArchivo.length],
+    ['ok', '🔓 Con resolución (papel habilitado)', conRes.length],
+    ['todos', 'Todos los aprobados', aprobados.length],
+  ];
+  return (
+    <>
+      <p className="tenue">
+        Cursos del ciclo {ciclo} ya aprobados por D.G.I.I. Mientras no tengan su <b>Resolución de Jefatura / Subjefatura</b> registrada en el sistema, la ficha oficial PDF, el acta y la planilla de notificados quedan bloqueados: <b>{MSG_PENDIENTE}</b>.
+      </p>
+      <div className="fila" style={{ alignItems: 'center' }}>
+        <div className="pestanas" style={{ margin: 0 }}>
+          {[ciclo - 1, ciclo, ciclo + 1].map((c) => <Link key={c} href={href({ ciclo: c })} className={c === ciclo ? 'activa' : ''}>Ciclo {c}</Link>)}
+        </div>
+      </div>
+      <div className="grilla g4" style={{ margin: '10px 0 14px' }}>
+        <div className={`kpi ${sinRes.length ? 'alerta' : ''}`}><span>Pendientes de resolución</span><b>{sinRes.length}</b></div>
+        <div className="kpi"><span>Con resolución</span><b>{conRes.length}</b></div>
+        <div className={`kpi ${sinArchivo.length ? 'alerta' : ''}`}><span>Sin escaneo firmado</span><b>{sinArchivo.length}</b></div>
+        <div className="kpi"><span>Aprobados del ciclo</span><b>{aprobados.length}</b></div>
+      </div>
+      <div className="cz-chips" style={{ marginBottom: 12 }}>
+        {chips.map(([k, t, n]) => <Link key={k} href={href({ res: k })} className={`cz-chip ${filtro === k ? 'activo' : ''}`}>{t} <small>{n}</small></Link>)}
+      </div>
+      {!lista.length && <div className="panel vacio">{filtro === 'pend' ? `No hay cursos aprobados pendientes de resolución en el ciclo ${ciclo}. 🎉` : 'No hay cursos con ese filtro.'}</div>}
+      {lista.map((c) => {
+        const r = resolucionDe(c);
+        return (
+          <TarjetaCurso key={c.id} c={c} etiqueta={<EstadoCurso estado={c.estado} />}
+            extra={r
+              ? <b>{r.archivo ? '🔓' : '⚠️'} {lineaResolucion(r)}{r.archivo ? '' : ' · sin escaneo firmado'}</b>
+              : <b>🔒 {MSG_PENDIENTE}</b>}>
+            <Link href={`/gestion/curso/${c.id}?ver=ficha#resolucion`} className={`btn chico ${r ? '' : 'primario'}`} style={{ flex: 'none' }}>
+              {r ? 'Ver resolución' : '✅ Registrar resolución'}
+            </Link>
+          </TarjetaCurso>
         );
       })}
     </>

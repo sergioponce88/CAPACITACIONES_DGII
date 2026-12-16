@@ -3,6 +3,7 @@ import { ESTADOS_INSC } from '@/lib/catalogos';
 import { curso, db, puedeGestionar, sesion } from '@/lib/datos';
 import { fecha, fechaHora, hoyISO } from '@/lib/formato';
 import { estadoNotif, ETIQUETA_NOTIF, fueraDeTermino, NO_DESIGNADOS } from '@/lib/notificacion';
+import { lineaResolucion, oficialHabilitado, paginaBloqueada, resolucionDe } from '@/lib/resolucion';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,6 +16,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const c = await curso(id);
   if (!c || !puedeGestionar(s, c)) return new Response('No encontrado', { status: 404 });
   const formato = new URL(req.url).searchParams.get('f') === 'csv' ? 'csv' : 'acta';
+  // El acta imprimible es documento de papel: primero aprobación y resolución en el sistema (el CSV de seguimiento sigue disponible)
+  if (formato === 'acta' && !oficialHabilitado(c)) return paginaBloqueada('El acta de notificaciones', `/gestion/curso/${id}`);
+  const res = resolucionDe(c);
 
   const { data } = await db().from('inscripciones').select('*, personal(*)').eq('curso_id', id).order('creado_at');
   const { data: lim } = await db().from('cursos').select('fecha_limite_notificacion').eq('id', id).maybeSingle();
@@ -49,6 +53,7 @@ th,td{border:1px solid #888;padding:4px 6px;text-align:left}th{background:#eee}.
 <button class="no" onclick="print()">🖨️ Imprimir / Guardar PDF</button>
 <h1>ACTA DE NOTIFICACIONES · CURSO OBLIGATORIO</h1>
 <div class="r"><b>${esc(c.nombre)}</b>${c.promociones ? ` · Promoción ${esc(c.promociones)}` : ''} · ${esc(c.escuela)}</div>
+${res ? `<div class="r">Aprobado por <b>${esc(lineaResolucion(res))}</b></div>` : ''}
 <div class="r">Curso: ${esc(fecha(c.fecha_inicio))} al ${esc(fecha(c.fecha_fin))} · ${esc(c.horario)} · ${esc(c.lugar || c.modalidad || '')}</div>
 <div class="r">Fecha límite para notificarse: <b>${limite ? esc(fecha(limite)) : 'sin fecha límite'}</b> · Emitida el ${esc(fechaHora(new Date().toISOString()))}</div>
 <div class="r">✅ Notificados: <b>${n.NOTIFICADO}</b> · ⏳ Pendientes: <b>${n.PENDIENTE}</b> · ⚠️ Vencidos sin notificarse: <b>${n.VENCIDO}</b> · Total designados: <b>${filas.length}</b></div>
