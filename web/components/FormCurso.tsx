@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import './form-color.css';
 import {
   AREAS, CARACTER, CARACTER_AYUDA, type Curso, type Docente, EVAL_SUGERIDA, GRUPOS, GRUPOS_POR_PUBLICO,
   MAX_HS_DIA_HABIL, MAX_HS_DIA_INTERNADO, MODALIDADES, PROMOCION, TIPO_MAX, TIPOS_CURSO, claveTipo, errorTipo, normalizarTipo,
@@ -577,14 +578,23 @@ export function FormCurso({
         </>
       )}
 
-      <div className="g-progreso">
+      <div className={`g-progreso g-p${Math.min(paso, N)}`}>
         <div className="g-progreso-txt">
           <b>{esFinal ? 'Revisión final' : `Paso ${paso + 1} de ${N}`}</b><span>{info.t}</span>
         </div>
         <div className="g-barra"><i style={{ width: `${esFinal ? 100 : ((paso + 1) / (N + 1)) * 100}%` }} /></div>
+        <ol className="g-ruta" aria-label="Pasos del formulario">
+          {[...PASOS.map((p) => p.t), 'Ficha final'].map((t, i) => (
+            <li key={t} className={`g-p${i}${i < paso ? ' hecho' : i === paso ? ' actual' : ''}${obs.pasos.includes(i) ? ' obs' : ''}`}>
+              <button type="button" disabled={i > paso && !obs.texto} aria-current={i === paso ? 'step' : undefined} onClick={() => ir(i)}>
+                <span className="num">{i < paso ? '✓' : i + 1}</span>{t}
+              </button>
+            </li>
+          ))}
+        </ol>
       </div>
 
-      <div className={`g-tarjeta${obs.pasos.includes(paso) ? ' g-obs-paso' : ''}`}>
+      <div className={`g-tarjeta g-p${Math.min(paso, N)}${obs.pasos.includes(paso) ? ' g-obs-paso' : ''}`}>
         <h2 className="g-titulo">{info.s}</h2>
         {obs.pasos.includes(paso) && (
           <Alerta nivel="rojo"><div><b>Este paso tiene una observación.</b> Corregí lo marcado en rojo:<div className="g-obs-cita">“{obs.texto}”</div></div></Alerta>
@@ -944,7 +954,7 @@ export function FormCurso({
           )}
         </div>
         {!esFinal && pendientes.length > 0 && (
-          <div className="g-falta">Para seguir, falta: {pendientes.map((e) => <span key={e}>{e} </span>)}</div>
+          <div className="g-falta"><b>⏳ Para seguir, falta:</b>{pendientes.map((e) => <span key={e} className="g-falta-item">{e}</span>)}</div>
         )}
         {esFinal && !confirmo && revision.errores.length === 0 && <p className="g-falta">Marcá la casilla de confirmación para habilitar el envío.</p>}
         <p className="g-guardado">{guardado ? `💾 Avance guardado en este dispositivo a las ${guardado}.` : 'Tu avance se guarda solo en este dispositivo.'}</p>

@@ -3,12 +3,12 @@ import { fecha, MESES_CORTOS } from '@/lib/formato';
 import { Caracter } from './Etiqueta';
 
 /** Tarjeta de curso de la cartelera y de las listas de gestión */
-export function TarjetaCurso({ c, etiqueta, extra, children }: {
-  c: Curso; etiqueta?: React.ReactNode; extra?: React.ReactNode; children?: React.ReactNode;
+export function TarjetaCurso({ c, etiqueta, extra, children, tono }: {
+  c: Curso; etiqueta?: React.ReactNode; extra?: React.ReactNode; children?: React.ReactNode; tono?: string;
 }) {
   const d = c.fecha_inicio ? new Date(c.fecha_inicio + 'T12:00:00') : null;
   return (
-    <div className="curso-card">
+    <div className={tono ? `curso-card con-tono tono-${tono}` : 'curso-card'}>
       <div className="fecha-bloque">
         {d ? <><b>{d.getDate()}</b><span>{MESES_CORTOS[d.getMonth()]}</span></> : <span>s/f</span>}
       </div>

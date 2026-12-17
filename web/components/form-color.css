@@ -1,0 +1,68 @@
+/* Formulario de carga de cursos: ruta de pasos con color, barra de avance y aviso de lo que falta. */
+
+.guia {
+  --p0: #38bdf8; --p1: #60a5fa; --p2: #a78bfa; --p3: #f472b6;
+  --p4: #fb923c; --p5: #fbbf24; --p6: #34d399; --p7: #2dd4bf; --p8: #22c55e;
+  --ruta-ok: #34d399; --ruta-falta: #fbbf24; --sobre-paso: #04121c;
+}
+[data-tema="claro"] .guia {
+  --p0: #0369a1; --p1: #1d4ed8; --p2: #6d28d9; --p3: #be185d;
+  --p4: #c2410c; --p5: #a16207; --p6: #047857; --p7: #0f766e; --p8: #15803d;
+  --ruta-ok: #15803d; --ruta-falta: #b45309; --sobre-paso: #ffffff;
+}
+.guia .g-p0 { --c: var(--p0); } .guia .g-p1 { --c: var(--p1); } .guia .g-p2 { --c: var(--p2); }
+.guia .g-p3 { --c: var(--p3); } .guia .g-p4 { --c: var(--p4); } .guia .g-p5 { --c: var(--p5); }
+.guia .g-p6 { --c: var(--p6); } .guia .g-p7 { --c: var(--p7); } .guia .g-p8 { --c: var(--p8); }
+
+/* Barra de avance: crece y toma el color del paso actual */
+.guia .g-progreso .g-barra i {
+  background: linear-gradient(90deg, var(--p0), var(--c, var(--p0)));
+  transition: width .35s ease;
+}
+.guia .g-progreso .g-progreso-txt b { color: var(--c); }
+
+/* Ruta de pasos: siempre visible, cada paso con su color */
+.g-ruta {
+  list-style: none; margin: 10px 0 0; padding: 0;
+  display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px;
+}
+.g-ruta li { flex: 1 0 auto; min-width: 0; }
+.g-ruta button {
+  width: 100%; display: flex; align-items: center; gap: 8px; white-space: nowrap;
+  padding: 7px 12px; border-radius: 999px; font: inherit; font-size: .82rem; font-weight: 600;
+  border: 1px solid var(--borde); background: var(--panel); color: var(--tenue);
+  cursor: pointer; transition: transform .12s ease, background .15s ease;
+}
+.g-ruta button:disabled { cursor: not-allowed; opacity: .6; }
+.g-ruta button:not(:disabled):hover { transform: translateY(-1px); }
+.g-ruta .num {
+  width: 22px; height: 22px; flex: none; border-radius: 50%; display: grid; place-items: center;
+  font-size: .75rem; font-weight: 800; background: var(--panel-2); color: var(--tenue);
+}
+.g-ruta li.hecho button { color: var(--texto); border-color: color-mix(in srgb, var(--ruta-ok) 55%, var(--borde)); background: color-mix(in srgb, var(--ruta-ok) 10%, var(--panel)); }
+.g-ruta li.hecho .num { background: var(--ruta-ok); color: var(--sobre-paso); }
+.g-ruta li.actual button { color: var(--texto); border-color: var(--c); background: color-mix(in srgb, var(--c) 20%, var(--panel)); box-shadow: inset 0 -3px 0 var(--c); }
+.g-ruta li.actual .num { background: var(--c); color: var(--sobre-paso); }
+.g-ruta li.obs button { border-color: #ef4444; }
+.g-ruta li.obs .num { background: #ef4444; color: #fff; }
+
+/* Tarjeta del paso: borde superior del color del paso */
+.guia .g-tarjeta[class*="g-p"] { border-top: 5px solid var(--c); }
+
+/* Aviso de lo que falta para seguir */
+.guia .g-falta {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px;
+  padding: 10px 12px; border-radius: 12px;
+  background: color-mix(in srgb, var(--ruta-falta) 14%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--ruta-falta) 55%, var(--borde));
+}
+.guia .g-falta b { margin-right: 4px; }
+.guia .g-falta-item {
+  padding: 2px 10px; border-radius: 999px; font-size: .85rem; font-weight: 600;
+  background: color-mix(in srgb, var(--ruta-falta) 22%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .guia .g-progreso .g-barra i, .g-ruta button { transition: none; }
+  .g-ruta button:not(:disabled):hover { transform: none; }
+}
