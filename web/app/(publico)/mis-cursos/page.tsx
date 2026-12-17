@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState, useTransition } from 'react';
 import { EstadoInsc } from '@/components/Etiqueta';
 import { recordarConsulta } from '@/components/FranjaCursante';
+import { ESTADOS_AULA, esVirtual, guardarDniAula } from '@/lib/aula';
 import { ESTADOS_EXT } from '@/lib/externos';
 import { fecha, fechaHora } from '@/lib/formato';
 import { fechaHoraAR, fueraDePlazo, LEYENDA_LEGAL, limiteDesdeInput, limiteVencido } from '@/lib/notificacion-oficial';
@@ -197,6 +198,14 @@ export default function MisCursos() {
                   📅 {fecha(i.curso?.fecha_inicio)} al {fecha(i.curso?.fecha_fin)} · {i.curso?.horario} · 📍 {i.curso?.lugar || i.curso?.modalidad} · 🏫 {i.curso?.escuela}
                   {i.nota ? ` · Nota ${i.nota}` : ''}{i.motivo ? ` · ${i.motivo}` : ''}
                 </div>
+                {esVirtual(i.curso?.modalidad) && ESTADOS_AULA.includes(i.estado) && (
+                  <div style={{ marginTop: 10 }}>
+                    <Link href={`/aula/${i.id}`} className="btn primario" onClick={() => guardarDniAula(consultado.dni)}
+                      style={{ display: 'block', textAlign: 'center', fontSize: 18, padding: '14px 12px', fontWeight: 700 }}>
+                      🎓 Entrar al Aula Virtual
+                    </Link>
+                  </div>
+                )}
                 {i.curso?.caracter === 'Obligatorio' && i.via !== 'AUTO' && ['CONFIRMADA', 'AVALADA'].includes(i.estado) && (
                   <div className="tenue" style={{ marginTop: 4 }}>
                     {i.notificado_at

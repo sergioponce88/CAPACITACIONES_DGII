@@ -1,11 +1,13 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { AulaArmado } from '@/components/AulaArmado';
 import { BadgeVerificar } from '@/components/BadgeVerificar';
 import { BotonProyecto } from '@/components/BotonProyecto';
 import { Copiar } from '@/components/Copiar';
 import { Caracter, EstadoCurso, EstadoInsc } from '@/components/Etiqueta';
 import { ListaDesignar } from '@/components/ListaDesignar';
 import { Mensajes } from '@/components/Mensajes';
+import { esVirtual } from '@/lib/aula';
 import { DGII, EDITABLES, ESTADOS_CURSO, ESTADOS_INSC, grupoDe, gruposDe, NOTA_APROBACION, VIAS } from '@/lib/catalogos';
 import { curso, db, ocupacion, puedeGestionar, sesion } from '@/lib/datos';
 import { fecha, fechaHora, hoyISO } from '@/lib/formato';
@@ -71,6 +73,10 @@ export default async function CursoGestion({ params, searchParams }: { params: P
   const tambienDecide = s.esGestion || ['dgii', 'admin'].includes(String((s as any).rol ?? '').toLowerCase());
   const pest = [['ficha', 'Ficha'], ...(conInscripcion ? [['inscriptos', `Inscriptos (${oc.ocupados}/${c.cupo})${nPadron ? ` · ⚠️ ${nPadron} a verificar` : ''}`], ['externos', `Otras fuerzas${nExtPend ? ` (${nExtPend} pendientes)` : ''}`], ['designar', c.caracter === 'Obligatorio' ? '👥 Designar personal (obligatorio)' : 'Designar personal'], ['notas', 'Asistencia y notas'], ['notificar', 'Notificar']] : [])];
 
+  // Cursos Virtual / Semipresencial: pestaña para armar el aula (clases, examen final y seguimiento)
+  const conAula = gestiona && esVirtual(c.modalidad);
+  if (conAula) pest.push(['aula', '🎓 Aula Virtual']);
+
   return (
     <>
       <Link href="/gestion" className="tenue">← Volver</Link>
@@ -119,6 +125,7 @@ export default async function CursoGestion({ params, searchParams }: { params: P
       {ver === 'designar' && conInscripcion && <Designar c={c} q={q} />}
       {ver === 'notas' && conInscripcion && <Notas id={id} />}
       {ver === 'notificar' && conInscripcion && <Notificar c={c} tipo={q.tipo} />}
+      {ver === 'aula' && conAula && <AulaArmado c={{ id, nombre: c.nombre }} modo="gestion" />}
     </>
   );
 }
