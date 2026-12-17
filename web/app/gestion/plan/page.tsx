@@ -56,17 +56,17 @@ export default async function Plan({ searchParams }: { searchParams: Promise<{ c
       </div>
       <Mensajes ok={q.ok} error={q.error} />
       <div className="grilla g4" style={{ marginBottom: 14 }}>
-        <div className="kpi"><span>Cursos que empiezan en {ciclo}</span><b>{cursos.length}</b></div>
-        <div className="kpi"><span>Obligatorios / voluntarios</span><b>{oblig} / {cursos.length - oblig}</b></div>
-        <div className="kpi"><span>Horas reloj</span><b>{horas.toLocaleString('es-AR')}</b></div>
-        <div className="kpi"><span>Plazas ofrecidas</span><b>{cupo.toLocaleString('es-AR')}</b></div>
+        <div className="kpi kpi-color tono-azul"><span>📚 Cursos que empiezan en {ciclo}</span><b>{cursos.length}</b></div>
+        <div className="kpi kpi-color tono-violeta"><span>🟣 Obligatorios / 🔵 voluntarios</span><b>{oblig} / {cursos.length - oblig}</b></div>
+        <div className="kpi kpi-color tono-celeste"><span>⏱️ Horas reloj</span><b>{horas.toLocaleString('es-AR')}</b></div>
+        <div className="kpi kpi-color tono-ok"><span>👥 Plazas ofrecidas</span><b>{cupo.toLocaleString('es-AR')}</b></div>
       </div>
       <div className="grilla g4" style={{ marginBottom: 14 }}>
-        <div className="kpi"><span>Aprobados en el plan</span><b>{filas.length}</b></div>
-        <div className="kpi"><span>📢 En cursos disponibles</span><b>{enCartelera}</b></div>
-        <div className="kpi"><span>🗓️ Reservados en calendario</span><b>{reservados}</b></div>
-        <div className="kpi"><span>📎 Con documento listo</span><b>{conDoc} / {filas.length}</b></div>
-        <div className="kpi"><span>🎓 Carreras de años anteriores en curso</span><b>{heredadas.length}</b></div>
+        <div className="kpi kpi-color tono-ok"><span>✅ Aprobados en el plan</span><b>{filas.length}</b></div>
+        <div className="kpi kpi-color tono-celeste"><span>📢 En cursos disponibles</span><b>{enCartelera}</b></div>
+        <div className="kpi kpi-color tono-ambar"><span>🗓️ Reservados en calendario</span><b>{reservados}</b></div>
+        <div className={`kpi kpi-color tono-${conDoc < filas.length ? 'ambar' : 'ok'}`}><span>📎 Con documento listo</span><b>{conDoc} / {filas.length}</b><small>{conDoc < filas.length ? `Faltan ${filas.length - conDoc} documento(s)` : 'Todos listos para anexar'}</small></div>
+        <div className="kpi kpi-color tono-violeta"><span>🎓 Carreras de años anteriores en curso</span><b>{heredadas.length}</b></div>
       </div>
 
       <div className="panel">
@@ -76,7 +76,7 @@ export default async function Plan({ searchParams }: { searchParams: Promise<{ c
             <table className="tabla">
               <thead><tr><th>N°</th><th>Escuela / Unidad</th><th>Curso</th><th>Fechas</th><th>Estado</th><th>Destino</th><th>Descargar</th></tr></thead>
               <tbody>{filas.map((f) => (
-                <tr key={f.c.id}>
+                <tr key={f.c.id} className={`fila-estado tono-${ESTADOS_CURSO[f.c.estado]?.clase ?? 'gris'}`}>
                   <td>{String(f.n).padStart(2, '0')}</td>
                   <td>{f.escuela}</td>
                   <td>
@@ -121,7 +121,7 @@ export default async function Plan({ searchParams }: { searchParams: Promise<{ c
             <table className="tabla">
               <thead><tr><th>N°</th><th>Curso</th><th>Documento</th><th>Estado</th><th>Acciones</th></tr></thead>
               <tbody>{filas.map((f) => (
-                <tr key={f.c.id}>
+                <tr key={f.c.id} className={`fila-estado tono-${f.tieneDoc ? 'ok' : 'ambar'}`}>
                   <td>{String(f.n).padStart(2, '0')}</td>
                   <td>{f.escuela} · {f.c.nombre}<div className="tenue">{etiquetaDestino(f)}{f.cursada ? ` · ${f.cursada.etiqueta}` : ''}</div></td>
                   <td style={{ overflowWrap: 'anywhere' }}>{f.tieneDoc ? <>📎 {f.descarga}<div className="tenue">Original: {f.docNombre}{f.c.proyecto_version ? ` · v${f.c.proyecto_version}` : ''}</div></> : <span className="tenue">—</span>}</td>
@@ -152,6 +152,7 @@ export default async function Plan({ searchParams }: { searchParams: Promise<{ c
 
       <div className="panel">
         <div className="sub-titulo">Cronograma</div>
+        <div className="leyenda-plan"><span className="tono-celeste">Voluntario</span><span className="tono-violeta">Obligatorio</span><span className="tono-ambar">Reservado, sin publicar</span></div>
         {!cronograma.length ? <p className="tenue">No hay cursos en este ciclo.</p> : (
           <div className="gantt">
             <span />

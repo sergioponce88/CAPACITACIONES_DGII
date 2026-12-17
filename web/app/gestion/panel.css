@@ -21,6 +21,8 @@
   --t-gris: #475569;
   --sobre-tono: #ffffff;
 }
+/* Color por defecto (specificity 0): una pestaña, chip o tarjeta sin tono usa el acento y nunca queda sin fondo */
+:where(.pestanas a, .cz-chip, .kpi-color, .kpi-link, .accion, .curso-card.con-tono, .bj-card) { --c: var(--acento); }
 .tono-azul { --c: var(--t-azul); }
 .tono-celeste { --c: var(--t-celeste); }
 .tono-ambar { --c: var(--t-ambar); }
@@ -57,16 +59,18 @@
 }
 
 /* ---------- Indicadores que filtran la lista ---------- */
-a.kpi-link {
-  display: block; color: inherit; cursor: pointer;
+a.kpi-link, .kpi-color {
+  display: block; color: inherit;
   border-left: 6px solid var(--c);
   background: color-mix(in srgb, var(--c) 10%, var(--panel));
   transition: transform .15s ease, box-shadow .15s ease;
 }
+a.kpi-link { cursor: pointer; }
 a.kpi-link:hover { transform: translateY(-2px); box-shadow: var(--sombra); }
-a.kpi-link b { color: var(--c); }
+.kpi-color b, a.kpi-link b { color: var(--c); }
 a.kpi-link.activo { outline: 2px solid var(--c); outline-offset: 1px; }
-a.kpi-link small { display: block; color: var(--tenue); font-size: .72rem; margin-top: 2px; }
+.kpi-color small { display: block; color: var(--tenue); font-size: .72rem; margin-top: 2px; }
+.kpi-color { flex: 1; }
 
 /* ---------- Camino de cada propuesta ---------- */
 .circuito { margin: 0 0 16px; }
@@ -98,8 +102,81 @@ a.kpi-link small { display: block; color: var(--tenue); font-size: .72rem; margi
   content: ""; display: inline-block; width: .65em; height: .65em; border-radius: 50%;
   background: var(--c); margin-right: .45em;
 }
-.pestanas a.activa { background: color-mix(in srgb, var(--c) 24%, var(--panel-2)); box-shadow: inset 0 -3px 0 var(--c); }
+.pestanas a.activa { background: color-mix(in srgb, var(--c) 24%, var(--panel-2)); box-shadow: inset 0 -3px 0 var(--c); color: var(--texto); }
 .pestanas a:hover { background: color-mix(in srgb, var(--c) 14%, var(--panel-2)); }
+
+/* ---------- Chips de filtro ---------- */
+.cz-chip { border-left: 5px solid var(--c); transition: transform .12s ease, background .15s ease; }
+.cz-chip:hover { transform: translateY(-1px); background: color-mix(in srgb, var(--c) 16%, var(--panel-2)); }
+.cz-chip.activo { background: var(--c); border-color: var(--c); color: var(--sobre-tono); font-weight: 700; }
+.cz-chip.activo small { background: rgba(0, 0, 0, .22); color: inherit; }
+
+/* ---------- Propuestas de la bandeja: franja por estado ---------- */
+.bj-card { border-left: 6px solid var(--c); background: color-mix(in srgb, var(--c) 5%, var(--panel)); transition: box-shadow .15s ease; }
+.bj-card:hover { box-shadow: var(--sombra); }
+.bj-card.listo { --c: var(--t-ok); }
+.bj-card.alerta { --c: var(--t-ambar); }
+.bj-card.repetido { --c: var(--t-rojo); }
+.bj-grupo-cab { border-left: 5px solid var(--t-violeta); padding-left: 10px; }
+
+/* ---------- Tablas: franja de color por fila y leyenda ---------- */
+tr.fila-estado > td:first-child { box-shadow: inset 6px 0 0 var(--c, var(--borde)); padding-left: 14px; }
+tr.fila-estado:hover > td { background: color-mix(in srgb, var(--c, var(--acento)) 8%, transparent); }
+.leyenda-plan { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; }
+.leyenda-plan span { padding: 3px 12px; border-radius: 999px; font-size: .8rem; font-weight: 600; color: var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); }
+.gantt .barra { background: var(--t-celeste); }
+.gantt .barra.obligatorio { background: var(--t-violeta); }
+.insc-fila { border-left: 5px solid var(--c, var(--borde)); padding: 9px 12px; border-radius: 12px; margin-bottom: 8px; background: color-mix(in srgb, var(--c, var(--acento)) 7%, var(--panel-2)); }
+
+/* ============ Capa moderna: se aplica a todas las pantallas de gestión ============ */
+.contenido .cabecera h1 { font-size: 1.7rem; font-weight: 800; letter-spacing: -.01em; }
+.contenido .cabecera h1::after { content: ""; display: block; width: 56px; height: 4px; margin-top: 6px; border-radius: 4px; background: linear-gradient(90deg, var(--acento), var(--t-violeta)); }
+
+.contenido .panel { border-radius: 18px; box-shadow: 0 1px 0 color-mix(in srgb, var(--texto) 6%, transparent), var(--sombra); }
+.contenido .panel[class*="tono-"]:not(.accion) { border-top: 4px solid var(--c); }
+.contenido .sub-titulo {
+  display: flex; align-items: center; gap: 10px; margin-bottom: 10px;
+  font-size: 1.02rem; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--texto);
+}
+.contenido .sub-titulo::before { content: ""; flex: none; width: 6px; height: 1.15em; border-radius: 4px; background: var(--c, var(--acento)); }
+.contenido .vacio { border: 2px dashed var(--borde); background: transparent; text-align: center; padding: 28px 18px; color: var(--tenue); }
+.contenido .vacio::before { content: "📭"; display: block; font-size: 2rem; margin-bottom: 6px; }
+.contenido .aviso { border-radius: 14px; border-left-width: 6px; }
+
+.contenido .btn { border-radius: 12px; transition: transform .12s ease, filter .15s ease, box-shadow .15s ease; }
+.contenido .btn:not(:disabled):hover { filter: brightness(1.08); transform: translateY(-1px); }
+.contenido .btn:not(:disabled):active { transform: translateY(0) scale(.98); }
+.contenido .btn.primario { background: linear-gradient(135deg, var(--acento), var(--acento-2)); border-color: transparent; color: var(--sobre-acento); box-shadow: 0 4px 12px color-mix(in srgb, var(--acento) 35%, transparent); }
+.contenido .btn:disabled { opacity: .5; cursor: not-allowed; }
+
+.contenido input:not([type=checkbox]):not([type=radio]), .contenido select, .contenido textarea { border-radius: 12px; transition: box-shadow .15s ease, border-color .15s ease; }
+.contenido input:focus-visible, .contenido select:focus-visible, .contenido textarea:focus-visible { outline: none; border-color: var(--acento); box-shadow: 0 0 0 4px color-mix(in srgb, var(--acento) 28%, transparent); }
+
+.contenido .tabla { border-collapse: separate; border-spacing: 0; width: 100%; }
+.contenido .tabla thead th { background: color-mix(in srgb, var(--acento) 12%, var(--panel-2)); color: var(--texto); font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; position: sticky; top: 0; }
+.contenido .tabla thead th:first-child { border-top-left-radius: 12px; }
+.contenido .tabla thead th:last-child { border-top-right-radius: 12px; }
+.contenido .tabla tbody tr:nth-child(even) > td { background: color-mix(in srgb, var(--panel-2) 55%, transparent); }
+.contenido .tabla tbody tr:hover > td { background: color-mix(in srgb, var(--acento) 9%, transparent); }
+
+/* ---------- Mensajes: chat moderno ---------- */
+.chat-wrap .chat-lista, .chat-wrap .chat-panel { border-radius: 20px; background: var(--panel); overflow: hidden; box-shadow: var(--sombra); }
+.chat-wrap .chat-lista { overflow: auto; }
+.chat-wrap .chat-lista-cab { background: var(--panel); }
+.chat-wrap .chat-item { border-left: 5px solid transparent; transition: background .15s ease, border-color .15s ease; }
+.chat-wrap .chat-item:hover { background: color-mix(in srgb, var(--acento) 8%, transparent); }
+.chat-wrap .chat-item.activo { border-left-color: var(--acento); background: color-mix(in srgb, var(--acento) 16%, transparent); }
+.chat-wrap .chat-item-t b { font-size: .98rem; }
+.chat-wrap .chat-item .globo { background: var(--rojo); color: #fff; border-radius: 999px; padding: 1px 9px; font-size: .75rem; font-weight: 800; }
+.chat-wrap .chat-cab { background: linear-gradient(135deg, color-mix(in srgb, var(--acento) 22%, var(--panel)), var(--panel)); border-bottom: 1px solid var(--borde); }
+.chat-wrap .chat-msgs { background: color-mix(in srgb, var(--panel-2) 40%, var(--panel)); }
+.chat-wrap .chat-msg { background: var(--panel); border: 1px solid var(--borde); border-radius: 18px 18px 18px 4px; box-shadow: 0 1px 2px rgba(0, 0, 0, .12); }
+.chat-wrap .chat-msg.mio { background: linear-gradient(135deg, var(--acento), var(--acento-2)); color: var(--sobre-acento); border-color: transparent; border-radius: 18px 18px 4px 18px; }
+.chat-wrap .chat-msg.mio .chat-meta { opacity: .9; }
+.chat-wrap .chat-dia { padding: 2px 12px; border-radius: 999px; background: color-mix(in srgb, var(--tenue) 20%, transparent); }
+.chat-wrap .chat-vacio::before { content: "💬"; display: block; font-size: 2.6rem; margin-bottom: 8px; }
+.chat-wrap .chat-compo { background: var(--panel); }
+.chat-wrap .chat-compo textarea { border-radius: 16px; }
 
 /* ---------- Tarjeta de curso con color de estado ---------- */
 .curso-card.con-tono { border-left: 6px solid var(--c); transition: transform .15s ease, box-shadow .15s ease; }

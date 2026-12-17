@@ -1,4 +1,5 @@
 import { cookies } from 'next/headers';
+import './panel.css';
 import { MenuMovil } from '@/components/MenuMovil';
 import { Nav } from '@/components/Nav';
 import { Tema } from '@/components/Tema';

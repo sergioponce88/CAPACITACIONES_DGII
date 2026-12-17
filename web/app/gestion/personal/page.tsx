@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { EstadoInsc } from '@/components/Etiqueta';
 import { Mensajes } from '@/components/Mensajes';
 import { TarjetaCurso } from '@/components/TarjetaCurso';
-import { type Curso, grupoDe } from '@/lib/catalogos';
+import { type Curso, ESTADOS_INSC, grupoDe } from '@/lib/catalogos';
 import { db, sesion } from '@/lib/datos';
 import { fecha } from '@/lib/formato';
 import { BadgeVerificar } from '@/components/BadgeVerificar';
@@ -36,9 +36,9 @@ export default async function MiPersonal({ searchParams }: { searchParams: Promi
       <div className="cabecera"><div><h1>Mi personal</h1><p>{s.mia} · avales y designaciones a cursos</p></div></div>
       <Mensajes ok={q.ok} error={q.error} />
       <div className="grilla g3" style={{ marginBottom: 14 }}>
-        <div className="kpi"><span>Efectivos en la dependencia</span><b>{propio?.length ?? 0}</b></div>
-        <div className="kpi"><span>Pedidos de aval</span><b>{pedidos.length}</b></div>
-        <div className="kpi"><span>Inscripciones activas</span><b>{lista.filter((i) => ['AVALADA', 'CONFIRMADA', 'ESPERA'].includes(i.estado)).length}</b></div>
+        <div className="kpi kpi-color tono-azul"><span>👮 Efectivos en la dependencia</span><b>{propio?.length ?? 0}</b></div>
+        <div className={`kpi kpi-color tono-${pedidos.length ? 'ambar' : 'ok'}`}><span>✋ Pedidos de aval</span><b>{pedidos.length}</b><small>{pedidos.length ? 'Esperan tu respuesta' : 'Todo al día'}</small></div>
+        <div className="kpi kpi-color tono-ok"><span>🎓 Inscripciones activas</span><b>{lista.filter((i) => ['AVALADA', 'CONFIRMADA', 'ESPERA'].includes(i.estado)).length}</b></div>
       </div>
       {!propio?.length && <div className="aviso error">No hay personal cargado para «{s.mia}». La D.G.I.I. lo carga en Configuración (el nombre de la dependencia debe coincidir).</div>}
 
@@ -68,11 +68,11 @@ export default async function MiPersonal({ searchParams }: { searchParams: Promi
         </div>
       )}
 
-      <div className="panel">
-        <div className="sub-titulo">Pedidos de aval ({pedidos.length})</div>
+      <div className="panel tono-ambar">
+        <div className="sub-titulo">✋ Pedidos de aval ({pedidos.length})</div>
         {!pedidos.length && <p className="tenue">No hay pedidos pendientes.</p>}
         {pedidos.map((i) => (
-          <div key={i.id} className="fila" style={{ borderBottom: '1px solid var(--borde)', padding: '8px 0' }}>
+          <div key={i.id} className="fila insc-fila tono-ambar">
             <div style={{ flex: 3 }}><b>{i.p.jerarquia} {i.p.apellido}, {i.p.nombre}</b> pidió <b>{i.curso?.nombre}</b>
               <span className="tenue"> · inicia {fecha(i.curso?.fecha_inicio)} · {i.curso?.escuela}</span></div>
             <form action={avalar} style={{ flex: 'none' }}><input type="hidden" name="id" value={i.id} /><input type="hidden" name="decision" value="si" />
@@ -83,8 +83,8 @@ export default async function MiPersonal({ searchParams }: { searchParams: Promi
         ))}
       </div>
 
-      <div className="panel">
-        <div className="sub-titulo">Designar a un curso</div>
+      <div className="panel tono-celeste">
+        <div className="sub-titulo">🎯 Designar a un curso</div>
         <form className="fila">
           <select name="curso" defaultValue={q.curso ?? ''}>
             <option value="">Elegí un curso publicado…</option>
@@ -109,11 +109,11 @@ export default async function MiPersonal({ searchParams }: { searchParams: Promi
         )}
       </div>
 
-      <div className="panel">
-        <div className="sub-titulo">Inscripciones del personal</div>
+      <div className="panel tono-violeta">
+        <div className="sub-titulo">📋 Inscripciones del personal</div>
         {!lista.length && <p className="tenue">Sin inscripciones.</p>}
         {lista.map((i) => (
-          <div key={i.id} style={{ marginBottom: 6 }}>
+          <div key={i.id} className={`insc-fila tono-${ESTADOS_INSC[i.estado]?.clase ?? 'gris'}`}>
             <EstadoInsc estado={i.estado} /> <b>{i.p.apellido}, {i.p.nombre}</b> {i.p.verificado === false && <BadgeVerificar corto />} · <Link href={`/curso/${i.curso?.id}`}>{i.curso?.nombre}</Link>
             <span className="tenue"> · {fecha(i.curso?.fecha_inicio)}{i.motivo ? ` · ${i.motivo}` : ''}</span>
           </div>

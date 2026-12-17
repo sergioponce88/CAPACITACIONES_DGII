@@ -4,7 +4,7 @@ import { EnvioLink } from '@/components/EnvioLink';
 import { Caracter, EstadoCurso } from '@/components/Etiqueta';
 import { Mensajes } from '@/components/Mensajes';
 import { TarjetaCurso } from '@/components/TarjetaCurso';
-import { cicloActual, type Curso, DGII, EDITABLES, emisoraPorSigla, PUBLICOS } from '@/lib/catalogos';
+import { cicloActual, type Curso, DGII, EDITABLES, emisoraPorSigla, ESTADOS_CURSO, PUBLICOS } from '@/lib/catalogos';
 import { db, dependencias, type Sesion, sesion, sigla } from '@/lib/datos';
 import { fecha, fechaHora, hoyISO, sumarDias, urlBase } from '@/lib/formato';
 import { estadoLink, type LinkCarga, mensajeLinkCarga, referente, TIPOS_DESTINO, urlLink } from '@/lib/links';
@@ -109,11 +109,11 @@ async function Bandeja({ s, q, todos }: { s: Sesion; q: Q; todos: FilaCurso[] })
 
   const PEND = gestion ? 'ENVIADO' : 'RECIBIDO';
   const OTRA = gestion ? 'RECIBIDO' : 'ENVIADO';
-  const chips: { k: string; t: string; f: (e: string) => boolean }[] = [
-    { k: 'pend', t: gestion ? 'Para decidir' : 'Para avalar', f: (e) => e === PEND },
-    { k: 'aval', t: gestion ? 'En aval de la escuela' : 'Elevadas a D.G.I.I.', f: (e) => e === OTRA },
-    { k: 'obs', t: 'Observadas', f: (e) => e === 'OBSERVADO' },
-    { k: 'todas', t: 'Todas', f: () => true },
+  const chips: { k: string; t: string; tono: string; f: (e: string) => boolean }[] = [
+    { k: 'pend', t: gestion ? 'Para decidir' : 'Para avalar', tono: 'azul', f: (e) => e === PEND },
+    { k: 'aval', t: gestion ? 'En aval de la escuela' : 'Elevadas a D.G.I.I.', tono: 'celeste', f: (e) => e === OTRA },
+    { k: 'obs', t: 'Observadas', tono: 'ambar', f: (e) => e === 'OBSERVADO' },
+    { k: 'todas', t: 'Todas', tono: 'gris', f: () => true },
   ];
   const est = chips.some((x) => x.k === q.est) ? q.est! : 'pend';
   const lista = base.filter((f) => chips.find((x) => x.k === est)!.f(f.c.estado));
@@ -164,10 +164,10 @@ async function Bandeja({ s, q, todos }: { s: Sesion; q: Q; todos: FilaCurso[] })
       </p>
 
       <div className="grilla g4" style={{ marginBottom: 14 }}>
-        <div className="kpi"><span>{gestion ? 'Para decidir' : 'Para avalar'}</span><b>{nPend}</b></div>
-        <div className="kpi"><span>Observadas</span><b>{nObs}</b></div>
-        <div className={`kpi ${nRep ? 'alerta' : ''}`}><span>Con alerta de repetido</span><b>{nRep}</b></div>
-        <div className="kpi"><span>Carga multidependencia</span><b>{nMulti}</b></div>
+        <Link href={href({ est: 'pend', rep: '', multi: '' })} className={`kpi kpi-link tono-azul${est === 'pend' && !soloRep && !soloMulti ? ' activo' : ''}`}><span>📥 {gestion ? 'Para decidir' : 'Para avalar'}</span><b>{nPend}</b><small>Tocá para ver</small></Link>
+        <Link href={href({ est: 'obs' })} className={`kpi kpi-link tono-ambar${est === 'obs' ? ' activo' : ''}`}><span>📝 Observadas</span><b>{nObs}</b><small>Esperan corrección</small></Link>
+        <Link href={href({ rep: soloRep ? '' : '1' })} className={`kpi kpi-link tono-rojo${soloRep ? ' activo' : ''}`}><span>🔁 Con alerta de repetido</span><b>{nRep}</b><small>Evaluar unificar</small></Link>
+        <Link href={href({ multi: soloMulti ? '' : '1' })} className={`kpi kpi-link tono-violeta${soloMulti ? ' activo' : ''}`}><span>🔀 Carga multidependencia</span><b>{nMulti}</b><small>Cargadas desde otra dependencia</small></Link>
       </div>
 
       <div className="panel bj-filtros">
@@ -184,10 +184,10 @@ async function Bandeja({ s, q, todos }: { s: Sesion; q: Q; todos: FilaCurso[] })
         </form>
         <div className="cz-chips">
           {chips.map((x) => (
-            <Link key={x.k} href={href({ est: x.k })} className={`cz-chip ${est === x.k ? 'activo' : ''}`}>{x.t} <small>{base.filter((f) => x.f(f.c.estado)).length}</small></Link>
+            <Link key={x.k} href={href({ est: x.k })} className={`cz-chip tono-${x.tono} ${est === x.k ? 'activo' : ''}`}>{x.t} <small>{base.filter((f) => x.f(f.c.estado)).length}</small></Link>
           ))}
-          <Link href={href({ rep: soloRep ? '' : '1' })} className={`cz-chip ${soloRep ? 'activo' : ''}`}>🔁 Repetidos <small>{nRep}</small></Link>
-          <Link href={href({ multi: soloMulti ? '' : '1' })} className={`cz-chip ${soloMulti ? 'activo' : ''}`}>🔀 Multidependencia <small>{nMulti}</small></Link>
+          <Link href={href({ rep: soloRep ? '' : '1' })} className={`cz-chip tono-rojo ${soloRep ? 'activo' : ''}`}>🔁 Repetidos <small>{nRep}</small></Link>
+          <Link href={href({ multi: soloMulti ? '' : '1' })} className={`cz-chip tono-violeta ${soloMulti ? 'activo' : ''}`}>🔀 Multidependencia <small>{nMulti}</small></Link>
           {(org || texto || soloRep || soloMulti) && <Link href={`?ver=recibidos&ciclo=${ciclo}&est=${est}`} className="cz-chip">✕ Limpiar filtros</Link>}
         </div>
       </div>
@@ -214,7 +214,7 @@ async function Bandeja({ s, q, todos }: { s: Sesion; q: Q; todos: FilaCurso[] })
               const escuelaAvala = !gestion && c.estado === 'RECIBIDO' && c.escuela === s.mia;
               const dgiiDecide = gestion && c.estado === 'ENVIADO';
               return (
-                <article key={c.id} className={`bj-card ${identico ? 'repetido' : rep.length ? 'alerta' : pendiente ? 'listo' : ''}`}>
+                <article key={c.id} className={`bj-card tono-${ESTADOS_CURSO[c.estado]?.clase ?? 'gris'} ${identico ? 'repetido' : rep.length ? 'alerta' : pendiente ? 'listo' : ''}`}>
                   <div className="cz-badges">
                     <Caracter valor={c.caracter} />
                     <EstadoCurso estado={c.estado} />
@@ -312,10 +312,10 @@ function PendientesResolucion({ todos, q }: { todos: FilaCurso[]; q: Q }) {
         </div>
       </div>
       <div className="grilla g4" style={{ margin: '10px 0 14px' }}>
-        <div className={`kpi ${sinRes.length ? 'alerta' : ''}`}><span>Pendientes de resolución</span><b>{sinRes.length}</b></div>
-        <div className="kpi"><span>Con resolución</span><b>{conRes.length}</b></div>
-        <div className={`kpi ${sinArchivo.length ? 'alerta' : ''}`}><span>Sin escaneo firmado</span><b>{sinArchivo.length}</b></div>
-        <div className="kpi"><span>Aprobados del ciclo</span><b>{aprobados.length}</b></div>
+        <Link href={href({ res: 'pend' })} className={`kpi kpi-link tono-${sinRes.length ? 'ambar' : 'ok'}${filtro === 'pend' ? ' activo' : ''}`}><span>🔒 Pendientes de resolución</span><b>{sinRes.length}</b><small>Papel bloqueado</small></Link>
+        <Link href={href({ res: 'ok' })} className={`kpi kpi-link tono-ok${filtro === 'ok' ? ' activo' : ''}`}><span>🔓 Con resolución</span><b>{conRes.length}</b><small>Papel habilitado</small></Link>
+        <Link href={href({ res: 'arch' })} className={`kpi kpi-link tono-${sinArchivo.length ? 'rojo' : 'ok'}${filtro === 'arch' ? ' activo' : ''}`}><span>⚠️ Sin escaneo firmado</span><b>{sinArchivo.length}</b><small>Falta subir el escaneo</small></Link>
+        <Link href={href({ res: 'todos' })} className={`kpi kpi-link tono-azul${filtro === 'todos' ? ' activo' : ''}`}><span>📋 Aprobados del ciclo</span><b>{aprobados.length}</b><small>Ver todos</small></Link>
       </div>
       <div className="cz-chips" style={{ marginBottom: 12 }}>
         {chips.map(([k, t, n]) => <Link key={k} href={href({ res: k })} className={`cz-chip ${filtro === k ? 'activo' : ''}`}>{t} <small>{n}</small></Link>)}
@@ -401,10 +401,10 @@ async function Links({ s, q, emisora }: { s: Sesion; q: Q; emisora: ReturnType<t
       </div>
 
       <div className="fila">
-        <div className="panel" style={{ flex: 1 }}><div className="tenue">Links activos</div><b style={{ fontSize: 24 }}>{activos.length}</b></div>
-        <div className="panel" style={{ flex: 1 }}><div className="tenue">Cursos cargados por link</div><b style={{ fontSize: 24 }}>{totalCursos}</b></div>
-        <div className="panel" style={{ flex: 1 }}><div className="tenue">Activos sin cargas todavía</div><b style={{ fontSize: 24 }}>{sinCarga.length}</b></div>
-        <div className="panel" style={{ flex: 1 }}><div className="tenue">Vencidos o cerrados</div><b style={{ fontSize: 24 }}>{todos.length - activos.length}</b></div>
+        <div className="kpi kpi-color tono-ok"><span>🟢 Links activos</span><b>{activos.length}</b></div>
+        <div className="kpi kpi-color tono-azul"><span>📚 Cursos cargados por link</span><b>{totalCursos}</b></div>
+        <div className={`kpi kpi-color tono-${sinCarga.length ? 'ambar' : 'ok'}`}><span>⏳ Activos sin cargas todavía</span><b>{sinCarga.length}</b><small>{sinCarga.length ? 'Conviene recordarles' : 'Todos cargaron'}</small></div>
+        <div className="kpi kpi-color tono-gris"><span>🔒 Vencidos o cerrados</span><b>{todos.length - activos.length}</b></div>
       </div>
 
       {nueva && (
