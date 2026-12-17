@@ -6,6 +6,7 @@ import { Caracter } from '@/components/Etiqueta';
 import { EN_CARTELERA } from '@/lib/catalogos';
 import { curso, db, ocupacion } from '@/lib/datos';
 import { fecha, hoyISO } from '@/lib/formato';
+import { lineaResolucion, resolucionDe } from '@/lib/resolucion';
 import { linkWhatsapp, mensajes } from '@/lib/notif';
 import { aceptaExternos } from '@/lib/externos';
 import { etiquetaCartelera } from '@/lib/validar';
@@ -27,6 +28,11 @@ export default async function DetalleCurso({ params }: { params: Promise<{ id: s
   // Flyer del curso (consulta aparte: no falla si aún no se corrió el SQL de banners)
   const { data: bn } = await db().from('cursos').select('banner_url').eq('id', id).maybeSingle();
   const banner = ((bn as any)?.banner_url as string | null) ?? null;
+  // Resolución de aprobación (consulta aparte: no falla si aún no se corrió el SQL 0014)
+  const { data: rs } = await db().from('cursos')
+    .select('resolucion_nombre, resolucion_numero, resolucion_anio, resolucion_fecha, resolucion_autoridad, resolucion_registrada_at')
+    .eq('id', id).maybeSingle();
+  const resolucion = resolucionDe(rs);
   const admiteExternos = aceptaExternos(c.destinatarios);
   // El título ya figura en grande en el encabezado: la bajada de difusión solo se muestra si aporta algo más que repetir el nombre del curso
   const plano = (v: string) => v.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -63,6 +69,8 @@ export default async function DetalleCurso({ params }: { params: Promise<{ id: s
             : <div className="cz-hecho"><small>👥 Destinatarios</small><b>{c.destinatarios.join(', ') || 'Todo el personal'}</b></div>}
           {voluntario && c.inscripcion_hasta && <div className="cz-hecho ancho"><small>👥 Destinatarios</small><b>{c.destinatarios.join(', ') || 'Todo el personal'}</b></div>}
         </div>
+
+        {resolucion && <p className="tenue" style={{ margin: '8px 0 0' }}>📄 Aprobado por {lineaResolucion(resolucion)}</p>}
 
         {abierta && (
           <a href="#inscripcion" className="cz-btn primario grande">{libres === 0 ? '📝 Anotarme en lista de espera' : '✍️ Quiero inscribirme'}</a>
