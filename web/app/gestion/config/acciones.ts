@@ -135,6 +135,24 @@ export async function altaResponsables(_previo: ResultadoAlta, form: FormData): 
   return { creados, fallas };
 }
 
+export type ResultadoClave = { error?: string; clave?: string } | null;
+
+/** Restablece la contraseña de un usuario: genera una temporal (se muestra UNA vez al administrador) y lo obliga a elegir la suya al ingresar */
+export async function restablecerClave(_previo: ResultadoClave, form: FormData): Promise<ResultadoClave> {
+  const s = await sesion();
+  if (s.rol !== 'admin') return { error: 'Sin permiso: solo el administrador restablece contraseñas.' };
+  const id = t(form, 'id');
+  if (!id) return { error: 'Falta el usuario.' };
+  const { data: perfil } = await db().from('perfiles').select('id, legajo, activo').eq('id', id).maybeSingle();
+  if (!perfil) return { error: 'El usuario no existe.' };
+  if (perfil.legajo === s.legajo) return { error: 'Tu propia contraseña no se restablece desde acá.' };
+  const clave = claveTemporal();
+  const { error } = await db().auth.admin.updateUserById(id, { password: clave, user_metadata: { cambiar_clave: true } });
+  if (error) return { error: mensajeError(error) };
+  await auditar(s.legajo, 'restablecer contraseña', String(perfil.legajo), { entidad: 'perfil', entidad_id: id });
+  return { clave };
+}
+
 export async function modificarUsuario(form: FormData) {
   const s = await soloGestion(true);
   const id = t(form, 'id');

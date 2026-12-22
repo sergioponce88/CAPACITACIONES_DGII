@@ -7,6 +7,7 @@ import { crearUsuario, guardarDependencia, guardarTipo, modificarUsuario } from 
 import { AltasEscuela } from './AltasEscuela';
 import { Importador } from './Importador';
 import { ImportadorCsv } from './ImportadorCsv';
+import { RestablecerClave } from './RestablecerClave';
 
 export const dynamic = 'force-dynamic';
 
@@ -177,7 +178,8 @@ async function Usuarios({ deps }: { deps: any[] }) {
       </form>
       <div className="panel">
         {(us ?? []).map((u: any) => (
-          <form key={u.id} action={modificarUsuario} className="fila" style={{ borderBottom: '1px solid var(--borde)', padding: '6px 0' }}>
+          <div key={u.id} style={{ borderBottom: '1px solid var(--borde)', padding: '6px 0' }}>
+          <form action={modificarUsuario} className="fila">
             <input type="hidden" name="id" value={u.id} />
             <div style={{ flex: 2 }}><b>{u.grado} {u.apellido}</b> <span className="tenue">· leg. {u.legajo}</span></div>
             <select name="grado" defaultValue={normalizarJerarquia(u.grado)} aria-label="Jerarquía"><OpcionesGrado actual={normalizarJerarquia(u.grado)} /></select>
@@ -187,6 +189,8 @@ async function Usuarios({ deps }: { deps: any[] }) {
             <label className="tenue" style={{ flex: 'none' }}><input type="checkbox" name="activo" defaultChecked={u.activo} /> Activo</label>
             <button className="btn chico" style={{ flex: 'none' }}>Guardar</button>
           </form>
+          <RestablecerClave id={u.id} legajo={String(u.legajo)} nombre={`${u.grado ?? ''} ${u.apellido ?? ''}`.trim()} whatsapp={String(u.whatsapp ?? '')} />
+          </div>
         ))}
       </div>
     </>
