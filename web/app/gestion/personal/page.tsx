@@ -11,13 +11,19 @@ import { rechazarAltaProvisoria, verificarIdentidad } from '../padron';
 
 export const dynamic = 'force-dynamic';
 
+const entre = (v: string) => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+/** Filtro de dependencia tolerante: coincide por nombre o por sigla, sin importar mayúsculas (el padrón suele traerlas distinto) */
+const deMiDependencia = (nombre: string, sigla?: string | null) =>
+  [nombre, sigla].filter((v): v is string => !!v).map((v) => `dependencia.ilike.${entre(v)}`).join(',');
+
 export default async function MiPersonal({ searchParams }: { searchParams: Promise<{ curso?: string; ok?: string; error?: string }> }) {
   const s = await sesion();
   const q = await searchParams;
-  const { data: propio } = await db().from('personal').select('*').eq('dependencia', s.mia).eq('activo', true).order('apellido');
+  const filtroDep = deMiDependencia(s.mia, s.dependencia?.sigla);
+  const { data: propio } = await db().from('personal').select('*').or(filtroDep).eq('activo', true).order('apellido');
   // Altas provisorias: efectivos que no figuraban en el padrón (verificado = false). D.G.I.I. ve todas; cada jefe, las de su dependencia.
   const baseSV = db().from('personal').select('*').eq('verificado', false).neq('origen', 'autoinscripcion_rechazada');
-  const { data: svData } = await (s.esGestion ? baseSV : baseSV.eq('dependencia', s.mia)).order('apellido');
+  const { data: svData } = await (s.esGestion ? baseSV : baseSV.or(filtroDep)).order('apellido');
   const sinVerificar = (svData ?? []) as any[];
   const legajos = [...new Set([...(propio ?? []).map((p: any) => p.legajo), ...sinVerificar.map((p) => p.legajo)])];
   const { data: insc } = legajos.length
@@ -40,7 +46,11 @@ export default async function MiPersonal({ searchParams }: { searchParams: Promi
         <div className={`kpi kpi-color tono-${pedidos.length ? 'ambar' : 'ok'}`}><span>✋ Pedidos de aval</span><b>{pedidos.length}</b><small>{pedidos.length ? 'Esperan tu respuesta' : 'Todo al día'}</small></div>
         <div className="kpi kpi-color tono-ok"><span>🎓 Inscripciones activas</span><b>{lista.filter((i) => ['AVALADA', 'CONFIRMADA', 'ESPERA'].includes(i.estado)).length}</b></div>
       </div>
-      {!propio?.length && <div className="aviso error">No hay personal cargado para «{s.mia}». La D.G.I.I. lo carga en Configuración (el nombre de la dependencia debe coincidir).</div>}
+      {!propio?.length && (
+        <div className="aviso error">
+          No encontramos personal cargado para «{s.mia}». Puede que el padrón escriba la dependencia de otra forma: la D.G.I.I. puede revisarlo en Configuración → Base de personal → «Revisar vínculo de dependencias».
+        </div>
+      )}
 
       {sinVerificar.length > 0 && (
         <div className="panel" style={{ borderColor: '#d97706', borderWidth: 2 }}>

@@ -23,10 +23,16 @@ export default async function Propuestas({ searchParams }: { searchParams: Promi
   const q = await searchParams;
   // Quien revisa (D.G.I.I. y escuelas) abre directamente la Bandeja de revisión
   const ver = q.ver ?? (s.esGestion || s.rol === 'escuela' ? 'recibidos' : 'mias');
-  const { data } = await db().from('cursos').select('*').order('actualizado_at', { ascending: false });
-  const todos = (data ?? []) as (Curso & { id: string; estado: string; actualizado_at: string })[];
-  const mias = todos.filter((c) => c.propone === s.mia || (s.esGestion && c.propone === s.mia));
   const cicloBj = Number(q.ciclo) || cicloActual();
+  // Solo se traen los cursos del ciclo en pantalla (la bandeja, las resoluciones y los repetidos son por ciclo)
+  const { data } = await db().from('cursos').select('*').eq('ciclo', cicloBj).order('actualizado_at', { ascending: false });
+  const todos = (data ?? []) as (Curso & { id: string; estado: string; actualizado_at: string })[];
+  // «Mis propuestas» abarca todos los ciclos: la lista completa solo se pide en esa pestaña; en las otras alcanza el conteo
+  const resMias = ver === 'mias'
+    ? await db().from('cursos').select('*', { count: 'exact' }).eq('propone', s.mia).order('actualizado_at', { ascending: false })
+    : await db().from('cursos').select('id', { count: 'exact', head: true }).eq('propone', s.mia);
+  const mias = ((ver === 'mias' ? resMias.data : []) ?? []) as (Curso & { id: string; estado: string; actualizado_at: string })[];
+  const nMias = resMias.count ?? mias.length;
   const pendientesBj = todos.filter((c) => c.ciclo === cicloBj && (s.esGestion ? c.estado === 'ENVIADO' : c.estado === 'RECIBIDO' && c.escuela === s.mia)).length;
   // Aprobados del ciclo que todavía no tienen su Resolución registrada: el papel oficial sigue bloqueado
   const pendResol = todos.filter((c) => c.ciclo === cicloBj && estaAprobado(c) && !resolucionDe(c)).length;
@@ -43,7 +49,7 @@ export default async function Propuestas({ searchParams }: { searchParams: Promi
       </div>
       <Mensajes ok={q.ok} error={q.error} />
       <div className="pestanas">
-        <Link href="?ver=mias" className={ver === 'mias' ? 'activa' : ''}>Mis propuestas ({mias.length})</Link>
+        <Link href="?ver=mias" className={ver === 'mias' ? 'activa' : ''}>Mis propuestas ({nMias})</Link>
         {revisa && <Link href="?ver=recibidos" className={ver === 'recibidos' ? 'activa' : ''}>📥 Bandeja de revisión {cicloBj}{pendientesBj ? ` (${pendientesBj})` : ''}</Link>}
         {s.esGestion && <Link href="?ver=resolucion" className={ver === 'resolucion' ? 'activa' : ''}>📄 Aprobados · pendientes de resolución / papel{pendResol ? ` (${pendResol})` : ''}</Link>}
         {generaLinks && <Link href="?ver=links" className={ver === 'links' ? 'activa' : ''}>🔗 Links de carga {cicloActual()}</Link>}
@@ -406,6 +412,29 @@ async function Links({ s, q, emisora }: { s: Sesion; q: Q; emisora: ReturnType<t
         <div className={`kpi kpi-color tono-${sinCarga.length ? 'ambar' : 'ok'}`}><span>⏳ Activos sin cargas todavía</span><b>{sinCarga.length}</b><small>{sinCarga.length ? 'Conviene recordarles' : 'Todos cargaron'}</small></div>
         <div className="kpi kpi-color tono-gris"><span>🔒 Vencidos o cerrados</span><b>{todos.length - activos.length}</b></div>
       </div>
+
+      {!!sinCarga.length && (
+        <div className="panel tono-ambar">
+          <div className="sub-titulo">⏳ Recordatorios — links activos que todavía no cargaron ningún curso ({sinCarga.length})</div>
+          <p className="tenue">Se abre WhatsApp con el aviso ya escrito (con los días que quedan). Los más urgentes aparecen primero.</p>
+          {[...sinCarga].sort((a, b) => String(a.vence).localeCompare(String(b.vence))).map((l) => {
+            const dias = Math.ceil((new Date(l.vence).getTime() - Date.now()) / 86400000);
+            const tono = dias <= 3 ? 'rojo' : dias <= 10 ? 'ambar' : 'celeste';
+            const aviso = `*Plan Anual de Capacitación ${l.ciclo}*\n\n${referente(l) ? `${referente(l)}: ` : ''}te recordamos que el link de carga de propuestas de ${l.destino} sigue activo y todavía no se cargó ningún curso. ` +
+              `${dias <= 0 ? 'El plazo vence hoy.' : `Quedan ${dias} ${dias === 1 ? 'día' : 'días'} (hasta el ${fecha(l.vence)}).`}\n\n🔗 ${urlLink(l.token)}\n\nCualquier duda, escribinos.`;
+            const wa = linkWhatsapp(l.whatsapp, aviso);
+            return (
+              <div key={l.token} className={`insc-fila tono-${tono}`} style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                <div style={{ flex: 1, minWidth: 220 }}>
+                  <b>{l.destino}</b> <span className={`etiqueta ${tono}`}>{dias <= 0 ? 'Vence hoy' : `${dias} día(s)`}</span>
+                  <div className="tenue">{referente(l) || 'Sin referente'}{l.whatsapp ? ` · 📱 ${l.whatsapp}` : ''}{l.ultimo_acceso_at ? ` · abrió el link ${fechaHora(l.ultimo_acceso_at)}` : ' · todavía no abrió el link'}</div>
+                </div>
+                {wa ? <a className="btn chico primario" href={wa} target="_blank" rel="noreferrer" style={{ flex: 'none' }}>📲 Recordar por WhatsApp</a> : <span className="tenue">Sin WhatsApp cargado</span>}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {nueva && (
         <div className="panel" style={{ borderColor: 'var(--acento)' }}>

@@ -1,3 +1,4 @@
+import '../../../gestion/panel.css';
 import { AccesoLink } from '@/components/AccesoLink';
 import { EstadoCurso } from '@/components/Etiqueta';
 import { FormCurso } from '@/components/FormCurso';
@@ -24,6 +25,22 @@ async function abrirLink(token: string): Promise<LinkCarga | null> {
 
 const textoPublico = (p: LinkCarga['publico']) =>
   p === 'Oficiales' ? 'Oficiales' : p === 'Suboficiales' ? 'Suboficiales y Agentes' : p === 'Ambos' ? 'Oficiales y Suboficiales' : '';
+
+const diasHasta = (iso: string) => Math.ceil((new Date(iso).getTime() - Date.now()) / 86400000);
+
+/** Pasos de la carga, con el actual resaltado */
+function Pasos({ actual }: { actual: 1 | 2 | 3 }) {
+  const pasos = [['1', '🔐 Acreditate', 'tono-celeste'], ['2', '📝 Cargá cada curso', 'tono-violeta'], ['3', '📨 Enviá', 'tono-ok']] as const;
+  return (
+    <ol className="circuito" style={{ listStyle: 'none', padding: 0 }} aria-label="Pasos de la carga">
+      {pasos.map(([n, texto, tono]) => (
+        <li key={n} className={`${tono} ${Number(n) === actual ? 'activo' : Number(n) < actual ? 'hecho' : ''}`} aria-current={Number(n) === actual ? 'step' : undefined}>
+          <b>{Number(n) < actual ? '✔' : n}</b> {texto}
+        </li>
+      ))}
+    </ol>
+  );
+}
 
 /** Link de Carga: el referente de la Escuela, Instituto o Unidad se acredita y carga sus cursos, un formulario por curso */
 export default async function CargaPorLink({ params }: { params: Promise<{ token: string }> }) {
@@ -63,6 +80,15 @@ export default async function CargaPorLink({ params }: { params: Promise<{ token
           </p>
         </div>
       </div>
+      {(() => {
+        const d = diasHasta(l.vence);
+        const tono = d <= 3 ? 'rojo' : d <= 10 ? 'ambar' : 'ok';
+        return (
+          <div className={`panel tono-${tono}`} style={{ marginBottom: 12, borderLeft: '5px solid var(--c)' }}>
+            ⏳ {d <= 0 ? <b>Hoy vence el plazo de carga.</b> : <><b>Quedan {d} {d === 1 ? 'día' : 'días'}</b> para cargar (hasta el {fecha(l.vence)}).</>}
+          </div>
+        );
+      })()}
       <div className="aviso ok guiado">
         <b>Fecha límite: {fecha(l.vence)}.</b> Completá un formulario por cada curso del ciclo {l.ciclo}; con este mismo link podés cargar todos los que necesites.
         {' '}Al enviar, la propuesta llega {directo ? 'a la D.G.I.I.' : `a ${l.escuela} para su aval y luego a la D.G.I.I.`}
@@ -75,6 +101,7 @@ export default async function CargaPorLink({ params }: { params: Promise<{ token
     return (
       <>
         {cabecera}
+        <Pasos actual={1} />
         <AccesoLink
           destino={l.destino}
           grados={Object.keys(JERARQUIAS)}
@@ -108,20 +135,21 @@ export default async function CargaPorLink({ params }: { params: Promise<{ token
   return (
     <>
       {cabecera}
-      <div className="panel" style={{ marginBottom: 14 }}>
+      <Pasos actual={2} />
+      <div className="panel tono-ok" style={{ marginBottom: 14, borderLeft: '5px solid var(--c)' }}>
         <div className="fila" style={{ alignItems: 'center' }}>
           <span>✅ Acreditado como <b>{s.grado} {s.apellido}</b> ({s.legajo}) · {s.mia}{multidependencia ? ` · cargando para ${l.destino}` : ''}</span>
           <form action={salirDelLink.bind(null, token)} style={{ flex: 'none' }}><button className="btn chico">Salir</button></form>
         </div>
       </div>
       {!!cargados?.length && (
-        <details className="panel" style={{ marginBottom: 14 }} open>
-          <summary>Cursos ya cargados con este link ({cargados.length})</summary>
-          <ul>
-            {cargados.map((c: any) => (
-              <li key={c.id}>{c.nombre} <EstadoCurso estado={c.estado} /> <span className="tenue">· {fecha(c.creado_at)}</span></li>
-            ))}
-          </ul>
+        <details className="panel tono-violeta" style={{ marginBottom: 14 }} open>
+          <summary>📚 Cursos ya cargados con este link ({cargados.length})</summary>
+          {cargados.map((c: any) => (
+            <div key={c.id} className="insc-fila tono-gris" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <b style={{ flex: 1, minWidth: 200 }}>{c.nombre}</b> <EstadoCurso estado={c.estado} /> <span className="tenue">· {fecha(c.creado_at)}</span>
+            </div>
+          ))}
         </details>
       )}
       <FormCurso

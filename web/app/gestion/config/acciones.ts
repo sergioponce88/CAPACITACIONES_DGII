@@ -1,5 +1,6 @@
 'use server';
 
+import { randomBytes } from 'node:crypto';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { claveTipo, errorTipo, normalizarJerarquia, normalizarTipo } from '@/lib/catalogos';
@@ -80,6 +81,58 @@ export async function crearUsuario(form: FormData) {
   if (e2) { await db().auth.admin.deleteUser(data!.user!.id); volver('usuarios', mensajeError(e2), false); }
   await auditar(s.legajo, 'usuario nuevo', legajo);
   volver('usuarios', `Usuario ${legajo} creado. Ingresa con su legajo y la contraseña asignada.`);
+}
+
+export type Creado = { etiqueta: string; legajo: string; clave: string; whatsapp: string; funcion: string; escuela: string; apellido: string; grado: string };
+export type ResultadoAlta = { error?: string; creados?: Creado[]; fallas?: string[] } | null;
+
+/** Contraseña temporal legible (sin 0/O/1/I/L) para pasarla por WhatsApp */
+function claveTemporal() {
+  const abc = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const s = Array.from(randomBytes(8), (b) => abc[b % abc.length]).join('');
+  return `${s.slice(0, 4)}-${s.slice(4)}`;
+}
+
+/**
+ * Alta rápida de los responsables del área de capacitaciones y los técnicos de una escuela o unidad.
+ * Hasta 6 personas por envío. El rol sale del tipo de la dependencia (escuela o unidad); nadie queda con permisos de D.G.I.I.
+ * El legajo se toma del padrón por DNI; si no figura, se usa el DNI. Devuelve las credenciales UNA vez, para enviarlas.
+ */
+export async function altaResponsables(_previo: ResultadoAlta, form: FormData): Promise<ResultadoAlta> {
+  const s = await sesion();
+  if (s.rol !== 'admin') return { error: 'Sin permiso: solo el administrador crea usuarios.' };
+  const { data: dep } = await db().from('dependencias').select('id, nombre, sigla, tipo').eq('id', Number(t(form, 'dependencia')) || 0).maybeSingle();
+  if (!dep || !['escuela', 'unidad'].includes(dep.tipo)) return { error: 'Elegí una Escuela, Instituto o Unidad Especial.' };
+  const creados: Creado[] = [];
+  const fallas: string[] = [];
+  for (let i = 0; i < 6; i++) {
+    const apellido = t(form, `apellido_${i}`).toUpperCase();
+    const dni = limpiarDoc(form.get(`dni_${i}`));
+    if (!apellido && !dni) continue;
+    if (!apellido || dni.length < 6) { fallas.push(`Fila ${i + 1}: faltan el apellido o el DNI (mínimo 6 dígitos).`); continue; }
+    const { data: pers } = await db().from('personal').select('legajo, jerarquia, nombre').eq('dni', dni).eq('activo', true).limit(1).maybeSingle();
+    const legajo = limpiarDoc(pers?.legajo) || dni;
+    const quien = `${apellido} (DNI ${dni})`;
+    const { data: existe } = await db().from('perfiles').select('id').eq('legajo', legajo).maybeSingle();
+    if (existe) { fallas.push(`${quien}: ya tiene usuario (legajo ${legajo}). No se modificó.`); continue; }
+    const clave = claveTemporal();
+    const { data, error } = await db().auth.admin.createUser({ email: legajoAEmail(legajo), password: clave, email_confirm: true, user_metadata: { cambiar_clave: true } });
+    if (error || !data?.user) { fallas.push(`${quien}: ${mensajeError(error)}`); continue; }
+    const grado = normalizarJerarquia(t(form, `grado_${i}`)) || normalizarJerarquia(pers?.jerarquia ?? '');
+    const nombre = t(form, `nombre_${i}`) || String(pers?.nombre ?? '');
+    const whatsapp = String(form.get(`celular_${i}`) ?? '').replace(/[^\d]/g, '');
+    const { error: e2 } = await db().from('perfiles').insert({
+      id: data.user.id, legajo, grado, apellido, nombre, rol: dep.tipo, dependencia_id: dep.id,
+      email: t(form, `email_${i}`).toLowerCase() || null, whatsapp: whatsapp || null,
+    });
+    if (e2) { await db().auth.admin.deleteUser(data.user.id); fallas.push(`${quien}: ${mensajeError(e2)}`); continue; }
+    const funcion = t(form, `funcion_${i}`) === 'Responsable' ? 'Responsable del Área de Capacitaciones' : 'Técnico';
+    await auditar(s.legajo, 'alta responsable/técnico', `${legajo} · ${funcion} · ${dep.nombre}`, { entidad: 'perfil', entidad_id: data.user.id, datos: { legajo, funcion, dependencia: dep.nombre, rol: dep.tipo } });
+    creados.push({ etiqueta: `${grado} ${apellido}${nombre ? `, ${nombre}` : ''}`.trim(), legajo, clave, whatsapp, funcion, escuela: dep.sigla || dep.nombre, apellido, grado });
+  }
+  if (!creados.length && !fallas.length) return { error: 'Completá al menos una persona (apellido y DNI).' };
+  revalidatePath('/gestion/config');
+  return { creados, fallas };
 }
 
 export async function modificarUsuario(form: FormData) {

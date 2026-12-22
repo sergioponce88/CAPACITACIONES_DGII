@@ -649,7 +649,7 @@ async function Notas({ id }: { id: string }) {
       <p className="tenue">Escala de 1 a 10. Aprueba con {NOTA_APROBACION} o más; menos de {NOTA_APROBACION} o ausente es aplazo (recuperatorio).</p>
       <div style={{ overflowX: 'auto' }}>
         <table className="tabla">
-          <thead><tr><th>Cursante</th><th>Asistencia %</th><th>Nota</th><th>Ausente</th><th>Estado</th></tr></thead>
+          <thead><tr><th>Cursante</th><th>Asistencia %</th><th>Nota</th><th>Ausente</th><th>Estado</th><th>Certificado</th></tr></thead>
           <tbody>{lista.map((i) => (
             <tr key={i.id}>
               <td><input type="hidden" name="insc" value={i.id} />{i.p.jerarquia} {i.p.apellido}, {i.p.nombre}<div className="tenue">leg. {i.legajo}</div></td>
@@ -657,11 +657,15 @@ async function Notas({ id }: { id: string }) {
               <td><input name={`nota_${i.id}`} type="number" min={1} max={10} step={0.5} defaultValue={i.nota ?? ''} style={{ width: 80 }} /></td>
               <td><input name={`aus_${i.id}`} type="checkbox" defaultChecked={i.estado === 'AUSENTE'} /></td>
               <td><EstadoInsc estado={i.estado} /></td>
+              <td>{i.estado === 'APROBADO' ? <a className="btn chico" href={`/gestion/curso/${id}/certificado?legajo=${encodeURIComponent(i.legajo)}`} target="_blank" rel="noreferrer">🎓 PDF</a> : <span className="tenue">—</span>}</td>
             </tr>
           ))}</tbody>
         </table>
       </div>
       <button className="btn primario" style={{ marginTop: 10 }}>💾 Guardar resultados</button>
+      {lista.some((i) => i.estado === 'APROBADO') && (
+        <a className="btn" style={{ marginTop: 10, marginLeft: 8 }} href={`/gestion/curso/${id}/certificado`} target="_blank" rel="noreferrer">🎓 Certificados de todos los aprobados (PDF con QR)</a>
+      )}
     </form>
   );
 }

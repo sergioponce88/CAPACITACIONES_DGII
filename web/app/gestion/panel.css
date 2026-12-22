@@ -192,3 +192,51 @@ tr.fila-estado:hover > td { background: color-mix(in srgb, var(--c, var(--acento
   .accion.urgente { animation: none; }
   .accion:hover, a.kpi-link:hover, .circuito a:hover, .curso-card.con-tono:hover { transform: none; }
 }
+
+
+/* ===== Alta rápida de responsables y técnicos (Configuración) ===== */
+.altas .altas-filas { display: grid; gap: 12px; margin: 14px 0; }
+.altas .alta-fila {
+  --c: var(--acento);
+  border: 1px solid color-mix(in srgb, var(--c) 40%, var(--borde));
+  border-left: 5px solid var(--c);
+  border-radius: 12px;
+  padding: 10px 14px 6px;
+  background: color-mix(in srgb, var(--c) 7%, transparent);
+  min-width: 0;
+}
+.altas .alta-fila legend { padding: 0 8px; font-weight: 700; color: var(--texto); }
+.altas .alta-grid { display: grid; gap: 8px 12px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.altas .alta-grid .campo { margin: 0; }
+.alta-creado { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+code.clave {
+  font-size: 1.05em; font-weight: 700; letter-spacing: .06em;
+  padding: 2px 8px; border-radius: 6px; user-select: all;
+  background: color-mix(in srgb, var(--acento) 15%, transparent);
+}
+
+/* ===== Pasos de la carga por link (página pública) ===== */
+ol.circuito { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; padding: 0; }
+ol.circuito > li {
+  --c: var(--acento);
+  flex: 1 1 160px; display: flex; align-items: center; gap: 8px;
+  padding: 10px 14px; border-radius: 12px; font-weight: 600;
+  border: 1px solid color-mix(in srgb, var(--c) 35%, var(--borde));
+  background: color-mix(in srgb, var(--c) 8%, transparent);
+  opacity: .7;
+}
+ol.circuito > li.activo { opacity: 1; border-width: 2px; background: color-mix(in srgb, var(--c) 18%, transparent); box-shadow: 0 2px 10px color-mix(in srgb, var(--c) 25%, transparent); }
+ol.circuito > li.hecho { opacity: 1; }
+ol.circuito > li > b {
+  display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%;
+  background: var(--c); color: var(--sobre-tono, #fff); font-size: .85rem;
+}
+
+/* ===== Guía de bienvenida ===== */
+.bienvenida { border-left: 5px solid var(--c); }
+.bienvenida-cuerpo { display: flex; gap: 14px; align-items: center; margin: 8px 0; }
+.bienvenida-ico { font-size: 2.4rem; line-height: 1; }
+.bienvenida-puntos { display: flex; gap: 6px; margin-top: 6px; }
+.bienvenida-puntos i { width: 9px; height: 9px; border-radius: 50%; background: color-mix(in srgb, var(--c) 25%, transparent); }
+.bienvenida-puntos i.hecho { background: color-mix(in srgb, var(--c) 60%, transparent); }
+.bienvenida-puntos i.on { background: var(--c); transform: scale(1.3); }

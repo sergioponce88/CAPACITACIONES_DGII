@@ -4,18 +4,19 @@ import { JERARQUIAS, normalizarJerarquia, ROLES, TIPO_MAX, TIPOS_DEPENDENCIA } f
 import { db, sesion } from '@/lib/datos';
 import { fechaHora } from '@/lib/formato';
 import { crearUsuario, guardarDependencia, guardarTipo, modificarUsuario } from './acciones';
+import { AltasEscuela } from './AltasEscuela';
 import { Importador } from './Importador';
 import { ImportadorCsv } from './ImportadorCsv';
 
 export const dynamic = 'force-dynamic';
 
-export default async function Config({ searchParams }: { searchParams: Promise<{ ver?: string; ok?: string; error?: string }> }) {
+export default async function Config({ searchParams }: { searchParams: Promise<{ ver?: string; ok?: string; error?: string; diag?: string }> }) {
   const s = await sesion();
   const q = await searchParams;
   if (!s.esGestion) return <div className="aviso error">Solo D.G.I.I. y administradores.</div>;
   const ver = q.ver ?? 'dependencias';
   const { data: deps } = await db().from('dependencias').select('*').order('tipo').order('nombre');
-  const pest = [['dependencias', '🏢 Dependencias'], ['tipos', '🏷️ Tipos de capacitación'], ['personal', '👮 Base de personal'], ...(s.rol === 'admin' ? [['usuarios', '👤 Usuarios']] : []), ['auditoria', '🧾 Auditoría']];
+  const pest = [['dependencias', '🏢 Dependencias'], ['tipos', '🏷️ Tipos de capacitación'], ['personal', '👮 Base de personal'], ...(s.rol === 'admin' ? [['altas', '👥 Alta de responsables'], ['usuarios', '👤 Usuarios']] : []), ['auditoria', '🧾 Auditoría']];
   return (
     <>
       <div className="cabecera"><div><h1>Configuración</h1></div></div>
@@ -41,7 +42,11 @@ export default async function Config({ searchParams }: { searchParams: Promise<{
 
       {ver === 'tipos' && <Tipos />}
 
-      {ver === 'personal' && <Personal />}
+      {ver === 'personal' && <Personal diag={q.diag === '1'} deps={deps ?? []} />}
+
+      {ver === 'altas' && s.rol === 'admin' && (
+        <AltasEscuela deps={(deps ?? []).filter((d: any) => d.activa && ['escuela', 'unidad'].includes(d.tipo)).map((d: any) => ({ id: d.id, nombre: d.nombre, sigla: d.sigla, tipo: d.tipo }))} grados={Object.keys(JERARQUIAS)} />
+      )}
 
       {ver === 'usuarios' && s.rol === 'admin' && <Usuarios deps={deps ?? []} />}
 
@@ -85,16 +90,57 @@ async function Tipos() {
   );
 }
 
-async function Personal() {
+const sinTildes = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+/** Dependencias que el padrón trae y que no coinciden (por nombre ni sigla) con ninguna dependencia del sistema: esas personas no aparecen en «Mi personal» */
+async function Vinculos({ deps }: { deps: any[] }) {
+  const conteo = new Map<string, number>();
+  for (let desde = 0; desde < 40000; desde += 1000) {
+    const { data, error } = await db().from('personal').select('dependencia').eq('activo', true).range(desde, desde + 999);
+    if (error || !data?.length) break;
+    data.forEach((r: any) => { const k = String(r.dependencia ?? '').trim() || '(vacío)'; conteo.set(k, (conteo.get(k) ?? 0) + 1); });
+    if (data.length < 1000) break;
+  }
+  const conocidas = new Set(deps.flatMap((d) => [d.nombre, d.sigla]).filter(Boolean).map((v: string) => sinTildes(v)));
+  const filas = [...conteo.entries()].map(([nombre, n]) => ({ nombre, n, ok: conocidas.has(sinTildes(nombre)) })).sort((a, b) => Number(a.ok) - Number(b.ok) || b.n - a.n);
+  const sinVincular = filas.filter((f) => !f.ok);
+  return (
+    <div className="panel tono-ambar">
+      <div className="sub-titulo">🔍 Vínculo de dependencias del padrón</div>
+      <p className="tenue">
+        «Mi personal» de cada escuela o unidad muestra a quienes tienen en el padrón la misma dependencia (por nombre o sigla, sin importar mayúsculas ni tildes).
+        Las de abajo marcadas con ⚠️ no coinciden con ninguna dependencia del sistema: corregí el nombre o la sigla en «🏢 Dependencias» para que sean iguales.
+      </p>
+      <div className="leyenda-plan"><span className="tono-ok">{filas.length - sinVincular.length} vinculadas</span><span className="tono-ambar">{sinVincular.length} sin vincular</span></div>
+      <div style={{ overflowX: 'auto', maxHeight: 420 }}>
+        <table className="tabla">
+          <thead><tr><th>Dependencia en el padrón</th><th>Efectivos</th><th>Estado</th></tr></thead>
+          <tbody>{filas.slice(0, 60).map((f) => (
+            <tr key={f.nombre} className={`fila-estado tono-${f.ok ? 'ok' : 'ambar'}`}><td>{f.nombre}</td><td>{f.n}</td><td>{f.ok ? '✅ Vinculada' : '⚠️ Sin dependencia que coincida'}</td></tr>
+          ))}</tbody>
+        </table>
+      </div>
+      {filas.length > 60 && <p className="tenue">Se muestran las primeras 60 (primero las sin vincular).</p>}
+    </div>
+  );
+}
+
+async function Personal({ diag, deps }: { diag: boolean; deps: any[] }) {
   const { count } = await db().from('personal').select('legajo', { count: 'exact', head: true }).eq('activo', true);
   return (
+    <>
     <div className="panel">
       <div className="kpi" style={{ marginBottom: 12, maxWidth: 280 }}><span>Efectivos en actividad cargados</span><b>{count ?? 0}</b></div>
+      <div style={{ marginBottom: 12 }}>
+        <Link className="btn chico" href={diag ? '?ver=personal' : '?ver=personal&diag=1'}>{diag ? 'Ocultar vínculo de dependencias' : '🔍 Revisar vínculo de dependencias'}</Link>
+      </div>
       <ImportadorCsv />
       <hr style={{ margin: '18px 0', border: 0, borderTop: '1px solid var(--borde)' }} />
       <div className="sub-titulo">Carga chica (pegar desde Excel)</div>
       <Importador />
     </div>
+    {diag && <Vinculos deps={deps} />}
+    </>
   );
 }
 
