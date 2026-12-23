@@ -500,15 +500,46 @@ export async function confirmar(form: FormData) {
   volver(`/gestion/curso/${id}?ver=inscriptos`, estado === 'CONFIRMADA' ? 'Inscripción confirmada.' : 'No hay cupo: quedó en lista de espera.');
 }
 
+/**
+ * Lista de espera automática: si queda cupo libre, pasa a CONFIRMADA a quienes esperan, en orden de llegada, y les registra el aviso
+ * (email si tiene; si no, queda el mensaje listo para WhatsApp en Notificaciones). Devuelve los promovidos.
+ */
+async function promoverEspera(id: string, c: any, s: Awaited<ReturnType<typeof sesion>>) {
+  const promovidos: string[] = [];
+  let lugar = await libres(c);
+  if (lugar <= 0) return promovidos;
+  const { data } = await db().from('inscripciones').select('id, legajo, personal(*)').eq('curso_id', id).eq('estado', 'ESPERA').order('creado_at', { ascending: true }).limit(lugar);
+  for (const i of (data ?? []) as any[]) {
+    if (lugar <= 0) break;
+    const { error } = await db().from('inscripciones').update({ estado: 'CONFIRMADA', usuario: `${quien(s)} · promoción desde lista de espera`, actualizado_at: new Date().toISOString() }).eq('id', i.id).eq('estado', 'ESPERA');
+    if (error) continue;
+    lugar--;
+    promovidos.push(i.legajo);
+    const p = i.personal ?? {};
+    const cuando = c.fecha_inicio ? ` Comienza el ${String(c.fecha_inicio).split('-').reverse().join('/')}.` : '';
+    const texto = `Policía de Tucumán · D.G.I.I.\n\n${p.jerarquia ?? ''} ${p.apellido ?? ''}: se liberó un cupo y tu inscripción al curso «${c.nombre}» pasó de la lista de espera a CONFIRMADA.${cuando} Consultá los detalles en «Mis cursos» con tu DNI.`.trim();
+    if (p.email) {
+      const r = await enviarEmail(p.email, `Cupo confirmado: ${c.nombre}`, texto);
+      await db().from('notificaciones').insert({ curso_id: id, legajo: i.legajo, canal: 'Email', destino: p.email, asunto: 'Promoción desde lista de espera', mensaje: texto, estado: r.ok ? 'enviado' : r.detalle, usuario: quien(s) });
+    }
+    await db().from('notificaciones').insert({ curso_id: id, legajo: i.legajo, canal: 'WhatsApp', destino: p.celular ?? null, asunto: 'Promoción desde lista de espera', mensaje: texto, estado: 'pendiente de envío', usuario: quien(s) });
+    await agregarHistorial(id, quien(s), `Cupo liberado: ${p.apellido ?? i.legajo} pasa de lista de espera a confirmado`);
+  }
+  if (promovidos.length) await auditar(quien(s), 'lista de espera · promoción', `${c.nombre}: ${promovidos.length} promovido(s)`, { entidad: 'curso', entidad_id: id, datos: { legajos: promovidos } });
+  return promovidos;
+}
+
 export async function cambiarInscripcion(form: FormData) {
   const id = t(form, 'curso');
-  const { s } = await cursoGestionable(id);
+  const { s, c } = await cursoGestionable(id);
   const estado = t(form, 'estado');
   if (!['RECHAZADA', 'BAJA'].includes(estado)) volver(`/gestion/curso/${id}?ver=inscriptos`, 'Estado no válido.', false);
   if (!t(form, 'motivo')) volver(`/gestion/curso/${id}?ver=inscriptos`, 'Indicá el motivo.', false);
   await db().from('inscripciones').update({ estado, motivo: t(form, 'motivo'), usuario: quien(s), actualizado_at: new Date().toISOString() }).eq('id', t(form, 'id')).eq('curso_id', id);
+  const promovidos = await promoverEspera(id, c, s);
   revalidatePath(`/gestion/curso/${id}`);
-  volver(`/gestion/curso/${id}?ver=inscriptos`, estado === 'BAJA' ? 'Baja registrada.' : 'Inscripción rechazada.');
+  const extra = promovidos.length ? ` Se liberó cupo: ${promovidos.length} persona(s) pasaron de la lista de espera a confirmadas (aviso registrado en Notificar).` : '';
+  volver(`/gestion/curso/${id}?ver=inscriptos`, `${estado === 'BAJA' ? 'Baja registrada.' : 'Inscripción rechazada.'}${extra}`);
 }
 
 export async function guardarNotas(form: FormData) {
