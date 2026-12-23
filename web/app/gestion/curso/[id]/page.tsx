@@ -86,6 +86,7 @@ export default async function CursoGestion({ params, searchParams }: { params: P
           <p><Caracter valor={c.caracter} /> <EstadoCurso estado={c.estado} /> · {c.escuela} · {fecha(c.fecha_inicio)} al {fecha(c.fecha_fin)}</p>
         </div>
         <div className="fila" style={{ flex: 'none' }}>
+          {conInscripcion && ['PUBLICADO', 'EN_CURSO'].includes(c.estado) && <Link className="btn chico" href={`/gestion/curso/${id}/asistencia`}>📲 Asistencia QR</Link>}
           {proyecto && <BotonProyecto id={id} nombre={proyecto.nombre} chico />}
           <a className="btn chico" href={`/gestion/curso/${id}/pdf`} target="_blank" rel="noreferrer"
             title={oficialHabilitado(c) ? undefined : `${MSG_PENDIENTE}: sale solo como borrador sin valor oficial`}>{oficialHabilitado(c) ? '📄 Ficha oficial PDF' : '📄 Ficha PDF (borrador)'}</a>

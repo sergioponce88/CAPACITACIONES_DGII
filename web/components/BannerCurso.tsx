@@ -38,6 +38,8 @@ export type BannerProps = {
   cta?: string;
   /** true: franja turquesa de «inscripción abierta»; false: franja azul neutra */
   ctaAbierta?: boolean;
+  /** Promoción de egreso a la que va dirigido (ej. «PROMOCIÓN 2020»): se muestra como cartel dorado destacado */
+  promocion?: string | null;
   /** tarjeta: placa baja · cabecera: ficha del curso · vitrina: carrusel de portada */
   variante?: 'tarjeta' | 'cabecera' | 'vitrina';
 };
@@ -49,7 +51,7 @@ export type BannerProps = {
  * El título grande solo se dibuja en la vitrina: en la tarjeta y en la ficha ya lo muestra el h3/h1 de la propia página.
  */
 export function BannerCurso({
-  banner, nombre, escuela, area, tipo, caracter, modalidad, rango, horario, lugar, horas, cta, ctaAbierta, variante = 'tarjeta',
+  banner, nombre, escuela, area, tipo, caracter, modalidad, rango, horario, lugar, horas, cta, ctaAbierta, promocion, variante = 'tarjeta',
 }: BannerProps) {
   const conDatos = variante !== 'tarjeta';
   const datos: [keyof typeof TRAZOS, ReactNode][] = [];
@@ -57,7 +59,7 @@ export function BannerCurso({
   if (horario || horas) datos.push(['hora', [horario, horas ? `${horas} hs` : ''].filter(Boolean).join(' · ')]);
   if (lugar) datos.push(['lugar', lugar]);
   return (
-    <div className={`bn bn-${variante} ${banner ? 'bn-con-foto' : 'bn-sin-foto'} ${cta ? 'bn-con-cta' : ''}`} role="img" aria-label={`Curso ${nombre} · ${escuela}`}>
+    <div className={`bn bn-${variante} ${banner ? 'bn-con-foto' : 'bn-sin-foto'} ${cta ? 'bn-con-cta' : ''}`} role="img" aria-label={`Curso ${nombre} · ${escuela}${promocion ? ` · Dirigido a ${promocion}` : ''}`}>
       {banner
         // eslint-disable-next-line @next/next/no-img-element
         ? <img className="bn-foto" src={banner} alt="" aria-hidden decoding="async" loading={variante === 'vitrina' ? 'eager' : 'lazy'} />
@@ -65,6 +67,7 @@ export function BannerCurso({
         : <img className="bn-marca" src={ESCUDO} alt="" aria-hidden decoding="async" loading="lazy" />}
       <span className="bn-trama" aria-hidden />
       <span className="bn-velo" aria-hidden />
+      {promocion && <div className="bn-promo" aria-hidden><small>DIRIGIDO A</small><b>{promocion}</b></div>}
 
       <div className="bn-cuerpo">
         <div className="bn-cab">

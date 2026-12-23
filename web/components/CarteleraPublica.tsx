@@ -31,6 +31,8 @@ export type ItemCartelera = {
   cierra: boolean;
   /** Flyer / banner promocional (URL pública); si no hay, se genera la cabecera institucional */
   banner?: string | null;
+  /** Cartel «PROMOCIÓN 2020» (null si el curso no es para una promoción) */
+  promocion?: string | null;
 };
 
 type Filtro = 'todos' | 'abiertos' | 'obligatorios' | 'proximos';
@@ -72,8 +74,9 @@ function Tarjeta({ c }: { c: ItemCartelera }) {
       <div>
         <Link href={`/curso/${c.id}`} aria-label={`Ver ${c.nombre}`} tabIndex={-1}>
           <BannerCurso banner={c.banner} nombre={c.nombre} escuela={c.escuela} area={c.area} tipo={c.tipo} caracter={c.caracter} modalidad={c.modalidad}
-            cta={abierta ? (c.cierra ? 'Inscripción abierta · cierra pronto' : 'Inscripción abierta') : undefined} ctaAbierta variante="tarjeta" />
+            cta={abierta ? (c.cierra ? 'Inscripción abierta · cierra pronto' : 'Inscripción abierta') : undefined} ctaAbierta promocion={c.promocion} variante="tarjeta" />
         </Link>
+        {c.promocion && <div className="cz-promo" role="note"><small>DIRIGIDO A</small> {c.promocion}</div>}
         <div className="cz-badges">
           <Caracter valor={c.caracter} />
           <span className={`etiqueta ${c.etiqueta.clase}`}>{c.etiqueta.texto}</span>
@@ -109,7 +112,7 @@ export function CarteleraPublica({ items, inicial }: { items: ItemCartelera[]; i
       if (escuela && c.escuela !== escuela) return false;
       if (area && c.area !== area) return false;
       if (!palabras.length) return true;
-      const texto = limpiar([c.nombre, c.edicion, c.escuela, c.area, c.tipo, c.lugar, c.modalidad].filter(Boolean).join(' '));
+      const texto = limpiar([c.nombre, c.edicion, c.escuela, c.area, c.tipo, c.lugar, c.modalidad, c.promocion].filter(Boolean).join(' '));
       return palabras.every((p) => texto.includes(p));
     });
   }, [items, q, escuela, area]);

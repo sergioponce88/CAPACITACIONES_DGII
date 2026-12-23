@@ -10,6 +10,7 @@ import { lineaResolucion, resolucionDe } from '@/lib/resolucion';
 import { linkWhatsapp, mensajes } from '@/lib/notif';
 import { aceptaExternos } from '@/lib/externos';
 import { etiquetaCartelera } from '@/lib/validar';
+import { textoPromocion } from '@/lib/promocion';
 import { Inscribir } from './Inscribir';
 
 export const dynamic = 'force-dynamic';
@@ -33,6 +34,7 @@ export default async function DetalleCurso({ params }: { params: Promise<{ id: s
     .select('resolucion_nombre, resolucion_numero, resolucion_anio, resolucion_fecha, resolucion_autoridad, resolucion_registrada_at')
     .eq('id', id).maybeSingle();
   const resolucion = resolucionDe(rs);
+  const promocion = textoPromocion(c.promociones);
   const admiteExternos = aceptaExternos(c.destinatarios);
   // El título ya figura en grande en el encabezado: la bajada de difusión solo se muestra si aporta algo más que repetir el nombre del curso
   const plano = (v: string) => v.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -43,7 +45,13 @@ export default async function DetalleCurso({ params }: { params: Promise<{ id: s
       <section className={`cz-ficha-cab ${abierta ? 'abierta' : ''}`}>
         <BannerCurso banner={banner} nombre={c.nombre} escuela={c.organiza || c.escuela} area={c.area} tipo={c.tipo} caracter={c.caracter}
           modalidad={c.modalidad} rango={`${fecha(c.fecha_inicio)} al ${fecha(c.fecha_fin)}`} horario={c.horario} lugar={c.lugar} horas={Number(c.horas)}
-          cta={abierta ? 'Inscripción abierta' : undefined} ctaAbierta variante="cabecera" />
+          cta={abierta ? 'Inscripción abierta' : undefined} ctaAbierta promocion={promocion} variante="cabecera" />
+        {promocion && (
+          <div className="cz-promo grande" role="note">
+            <span aria-hidden>📣</span><span>{promocion}</span>
+            <small style={{ flexBasis: '100%', letterSpacing: '.04em', fontWeight: 700 }}>Curso destinado al personal de {promocion.startsWith('PROMOCIONES') ? 'esas promociones' : 'esa promoción'} de egreso</small>
+          </div>
+        )}
         <div className="cz-badges">
           <Caracter valor={c.caracter} />
           <span className={`etiqueta ${e.clase}`}>{e.texto}</span>

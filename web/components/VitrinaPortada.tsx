@@ -53,7 +53,7 @@ export function VitrinaPortada({ items }: { items: ItemCartelera[] }) {
               {/* La placa trae todo (escudo, insignias, título, datos y franja de llamado a la acción): nada se superpone ni se repite */}
               <BannerCurso banner={c.banner} nombre={`${c.nombre}${c.edicion ? ` · ${c.edicion}` : ''}`} escuela={c.escuela} area={c.area} tipo={c.tipo} caracter={c.caracter}
                 modalidad={c.modalidad} rango={c.rango} horario={c.horario} lugar={c.lugar} horas={c.horas}
-                cta={abierta ? (c.cierra ? 'Inscripción abierta · cierra pronto' : 'Inscripción abierta') : c.etiqueta.texto} ctaAbierta={abierta} variante="vitrina" />
+                cta={abierta ? (c.cierra ? 'Inscripción abierta · cierra pronto' : 'Inscripción abierta') : c.etiqueta.texto} ctaAbierta={abierta} promocion={c.promocion} variante="vitrina" />
             </Link>
           );
         })}

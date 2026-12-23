@@ -1,6 +1,7 @@
 /** Mensajes de aviso, enlaces de WhatsApp/email y envío de email (Resend, opcional). */
 import { type Curso, SISTEMA } from './catalogos';
 import { fecha, urlBase } from './formato';
+import { textoPromocion } from './promocion';
 
 type Persona = { legajo?: string; jerarquia?: string | null; apellido?: string | null; nombre?: string | null };
 
@@ -28,7 +29,7 @@ export const mensajes = {
       (p.estado === 'APROBADO' ? '' : '\nConsultá en la escuela la fecha del examen recuperatorio.');
   },
   difusion: (c: Curso & { id?: string }) =>
-    `📢 *${c.nombre}*\n🏫 ${c.escuela}\n📅 Del ${fecha(c.fecha_inicio)} al ${fecha(c.fecha_fin)} · ${c.horas} hs\n` +
+    `📢 *${c.nombre}*\n` + (textoPromocion(c.promociones) ? `🎖️ *${textoPromocion(c.promociones)}*\n` : '') + `🏫 ${c.escuela}\n📅 Del ${fecha(c.fecha_inicio)} al ${fecha(c.fecha_fin)} · ${c.horas} hs\n` +
     `👥 ${c.destinatarios.join(', ')} · Cupo ${c.cupo}\n` +
     (c.caracter === 'Voluntario' ? `📝 Inscripción hasta el ${fecha(c.inscripcion_hasta)}` : '📌 Curso obligatorio: por designación') +
     (urlBase() && c.id ? `\n${urlBase()}/curso/${c.id}` : ''),

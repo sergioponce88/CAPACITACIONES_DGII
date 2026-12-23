@@ -4,6 +4,7 @@ import { AVISO_CIERRE_DIAS, type Curso, EN_CARTELERA } from '@/lib/catalogos';
 import { db, ocupacion } from '@/lib/datos';
 import { fecha, hoyISO, MESES_CORTOS } from '@/lib/formato';
 import { etiquetaCartelera } from '@/lib/validar';
+import { textoPromocion } from '@/lib/promocion';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,6 +34,7 @@ export default async function Cartelera({ searchParams }: { searchParams: Promis
       proximo: !!c.fecha_inicio && c.fecha_inicio > hoy,
       cierra: e.clase === 'rojo' && e.abierta,
       banner: c.banner_url ?? null,
+      promocion: textoPromocion(c.promociones),
     };
   });
 
