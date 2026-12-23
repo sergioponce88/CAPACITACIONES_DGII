@@ -68,6 +68,7 @@ export default async function Calendario({ searchParams }: { searchParams: Promi
           </tbody>
         </table>
       </div>
+      <p><a className="btn chico" href="/calendario/ics">📅 Agregar a mi calendario (.ics)</a> <span className="tenue">Descargalo o suscribite con este enlace desde Google Calendar u Outlook: se actualiza con cada curso publicado.</span></p>
       <p className="tenue">Barras de color: días de cursada. Recuadro rojo ⏰: último día de inscripción a un curso voluntario. Recuadro punteado 🗓️: curso programado en el Plan Anual, con inscripción aún no abierta.</p>
     </>
   );
